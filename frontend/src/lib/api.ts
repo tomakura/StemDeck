@@ -116,6 +116,11 @@ export const api = {
   reanalyze: (id: string) => call<{ job: number }>('POST', `/api/projects/${id}/analysis`),
   cancelJob: (job: number) => call<{ ok: boolean }>('POST', `/api/jobs/${job}/cancel`),
   exportMix: (id: string, path: string) => call<{ job: number }>('POST', `/api/projects/${id}/export`, { path }),
+  requestHQ: (id: string, body: { version: number; tempo: number; semis: Record<string, number>; position: number }) =>
+    call<{ job: number }>('POST', `/api/projects/${id}/hq`, body),
+  cancelHQ: (id: string) => call<{ ok: boolean }>('DELETE', `/api/projects/${id}/hq`),
+  /** Absolute URL (with token) for a path the server sent, e.g. an HQ chunk. */
+  url: (path: string) => `${base}${path}${path.includes('?') ? '&' : '?'}token=${token}`,
   stemUrl: (id: string, name: string) => `${base}/api/projects/${id}/stems/${encodeURIComponent(name)}?token=${token}`,
 }
 
@@ -123,6 +128,8 @@ export type ServerEvent =
   | { type: 'job'; id: number; kind: string; state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'; progress?: number; project?: string; error?: string; result?: unknown }
   | { type: 'project'; id: string; status: string; error?: string }
   | { type: 'analysis'; id: string; status: string; error?: string }
+  | { type: 'hq'; project: string; version: number; stem: string; index: number; src_start: number; src_end: number;
+      out_start: number; out_len: number; url: string; progress: number }
 
 /** Subscribe to server events; reconnects until the returned stop() is called. */
 export function connectEvents(onEvent: (e: ServerEvent) => void): () => void {

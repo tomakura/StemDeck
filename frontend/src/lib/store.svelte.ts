@@ -37,6 +37,7 @@ function getEngine(): Engine {
   if (!engine) {
     engine = new Engine()
     if (app.settings) engine.setQuality(app.settings.realtime_quality)
+    if (import.meta.env.DEV) (window as unknown as { __engine: Engine }).__engine = engine // for debugging
   }
   return engine
 }
@@ -129,6 +130,7 @@ export async function openProject(id: string) {
     app.playing = false
     const l = loopSeconds()
     eng.setLoop(l.enabled, l.start, l.end)
+    refreshHQ()
     localStorageSet('lastProject', id)
   } catch (e: any) {
     app.error = e.message
@@ -194,10 +196,67 @@ function onEvent(e: ServerEvent) {
       app.job = null
       if (e.status === 'error') app.error = `分離に失敗しました: ${e.error}`
     }
+  } else if (e.type === 'hq') {
+    onHQChunk(e)
   } else if (e.type === 'analysis' && e.id === app.project?.id) {
     if (e.status === 'ready' || e.status === 'error') api.analysis(e.id).then((a) => (app.analysis = a))
   }
 }
+
+// ---------------------------------------------------------------- HQ playback
+
+let hqVersion = 0
+let hqTimer: ReturnType<typeof setTimeout> | null = null
+let hqFetched = new Set<string>()
+
+/** Key/tempo/key-follow/setting changed: drop HQ chunks and ask for new ones. */
+function refreshHQ() {
+  const eng = engine
+  const p = app.project
+  if (!eng || !p) return
+  hqVersion++
+  hqFetched = new Set()
+  const on = app.settings?.hq_playback ?? false
+  eng.setHQEnabled(on)
+  eng.hqReset(hqVersion)
+  if (hqTimer) clearTimeout(hqTimer)
+  const semis = eng.stemSemitones()
+  const needed = p.tempo !== 1 || Object.values(semis).some((s) => s !== 0)
+  if (!on || !needed) {
+    api.cancelHQ(p.id).catch(() => {})
+    return
+  }
+  scheduleHQRequest(300)
+}
+
+/** Ask the backend to (re)start rendering for the current version, nearest the playhead first. */
+function scheduleHQRequest(delay: number) {
+  const eng = engine
+  const p = app.project
+  if (!eng || !p) return
+  if (hqTimer) clearTimeout(hqTimer)
+  const version = hqVersion
+  hqTimer = setTimeout(() => {
+    api.requestHQ(p.id, { version, tempo: p.tempo, semis: eng.stemSemitones(), position: app.position })
+      .catch((e) => (app.error = `高音質版を作れませんでした: ${e.message}`))
+  }, delay)
+}
+
+async function onHQChunk(e: Extract<ServerEvent, { type: 'hq' }>) {
+  if (!engine || e.project !== app.project?.id || e.version !== hqVersion) return
+  const key = `${e.stem}:${e.index}`
+  if (hqFetched.has(key)) return
+  hqFetched.add(key)
+  try {
+    const res = await fetch(api.url(e.url))
+    const buffer = await engine.ctx.decodeAudioData(await res.arrayBuffer())
+    engine.hqAdd(e.stem, e.version, e.index, buffer)
+  } catch {
+    hqFetched.delete(key) // a later announcement may retry
+  }
+}
+
+export const hqStatus = (stem: string) => engine?.hqStatus(stem) ?? null
 
 // ---------------------------------------------------------------- transport
 
@@ -214,6 +273,8 @@ export function seek(t: number, snap = app.snap) {
   const target = snap && g ? g.snap(t) : t
   engine?.seek(target)
   app.position = target
+  // re-prioritise HQ rendering around the new position (cached chunks are re-sent quickly)
+  if (app.settings?.hq_playback && app.project && (app.project.tempo !== 1 || app.project.key !== 0)) scheduleHQRequest(500)
 }
 
 export function toStart() {
@@ -239,17 +300,21 @@ export function frame() {
 export function setKey(semis: number) {
   if (!app.project) return
   const k = Math.max(-12, Math.min(12, Math.round(semis)))
+  if (k === app.project.key) return
   app.project.key = k
   engine?.setKey(k)
   persist({ key: k })
+  refreshHQ()
 }
 
 export function setTempo(rate: number) {
   if (!app.project) return
   const r = Math.max(0.5, Math.min(1.5, rate))
+  if (r === app.project.tempo) return
   app.project.tempo = r
   engine?.setTempo(r)
   persist({ tempo: r })
+  refreshHQ()
 }
 
 /** Set the playback tempo as a BPM (needs the analysed original BPM). */
@@ -311,6 +376,7 @@ export function setStem(name: string, patch: Partial<{ gain_db: number; mute: bo
     ...(patch.key_follow !== undefined && { keyFollow: patch.key_follow }),
   })
   persist({ mixer: { stems: { [name]: patch } } })
+  if (patch.key_follow !== undefined) refreshHQ()
 }
 
 export function setMaster(db: number) {
@@ -405,6 +471,7 @@ export async function setSetting<K extends keyof Settings>(key: K, value: Settin
   try {
     app.settings = (await api.updateSettings({ [key]: value } as Partial<Settings>)).settings
     if (key === 'realtime_quality') engine?.setQuality(value as Settings['realtime_quality'])
+    if (key === 'hq_playback') refreshHQ()
   } catch (e: any) {
     app.settings[key] = prev
     app.error = `設定を保存できませんでした: ${e.message}`

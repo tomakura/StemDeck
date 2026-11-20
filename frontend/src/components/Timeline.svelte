@@ -1,8 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import {
-    app, grid, loopSeconds, moveSegmentBoundary, seek, setLoopPoint, setLoopRange, setPref, setSegmentKey, setStem,
+    app, grid, hqStatus, loopSeconds, moveSegmentBoundary, seek, setLoopPoint, setLoopRange, setPref, setSegmentKey, setStem,
   } from '../lib/store.svelte'
+  import { HQ_CHUNK_SECONDS } from '../audio/engine'
   import { ALL_KEYS, Grid, keyLabel, parseKey, transpose, type Key } from '../lib/music'
 
   const RULER_H = 26
@@ -79,9 +80,16 @@
       const mid = y + rowH / 2
       const amp = rowH * 0.46
       c.fillStyle = COLORS[name] ?? '#bbb'
-      c.globalAlpha = audible ? 0.92 : 0.28
+      const base = audible ? 0.92 : 0.28
+      // HQ playback: chunks whose HQ audio has not arrived yet are drawn dim
+      const hq = hqStatus(name)
+      const ready = hq?.needed ? hq.ready : null
+      let alpha = -1
       for (let x = 0; x < width; x++) {
-        const a = Math.floor(xToT(x) * pps), b = Math.max(a + 1, Math.floor(xToT(x + 1) * pps))
+        const t = xToT(x)
+        const want = ready && !ready.has(Math.floor(t / HQ_CHUNK_SECONDS)) ? base * 0.32 : base
+        if (want !== alpha) { alpha = want; c.globalAlpha = alpha }
+        const a = Math.floor(t * pps), b = Math.max(a + 1, Math.floor(xToT(x + 1) * pps))
         if (b <= 0 || a >= n) continue
         let lo = 0, hi = 0
         for (let k = Math.max(0, a); k < Math.min(n, b); k++) {
