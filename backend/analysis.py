@@ -1,8 +1,8 @@
 """Tempo / beat / downbeat / key analysis, run after separation.
 
-- Beats: librosa beat tracking on the drum stem. The song is treated as one
-  constant BPM (fit over all detected beats), but the detected beat positions
-  are kept as-is so the grid follows small drifts.
+- Beats: librosa beat tracking on the drum stem seeds a constant-tempo grid
+  that is locked onto the onset envelope (the raw tracker can drift off the
+  pulse); each grid beat then snaps to a transient within ±30 ms.
 - Downbeat: 4/4 assumed. Picks the beat phase (0..3) whose beats carry the most
   low-frequency drum energy plus harmonic change (chords tend to change on 1).
 - Key (with modulations): per-bar chroma of the non-drum stems -> correlation

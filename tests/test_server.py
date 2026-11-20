@@ -24,6 +24,20 @@ def test_api_requires_token(client):
     assert client.get("/api/ping", headers={"x-stemdeck-token": TOKEN}).json()["ok"] is True
 
 
+def test_dev_cors_preflight_only_for_dev_origin(tmp_path):
+    dev = "http://localhost:5173"
+    app = create_app(token=TOKEN, port=PORT, dist_dir=None, data_dir=tmp_path, extra_origins=(dev,))
+    with TestClient(app, base_url=BASE) as c:
+        pre = {"access-control-request-method": "GET", "access-control-request-headers": "x-stemdeck-token"}
+        ok = c.options("/api/ping", headers={"origin": dev, **pre})
+        assert ok.status_code == 200 and ok.headers["access-control-allow-origin"] == dev
+        bad = c.options("/api/ping", headers={"origin": "http://evil.example", **pre})
+        assert "access-control-allow-origin" not in bad.headers
+        # the real request still needs the token
+        assert c.get("/api/ping", headers={"origin": dev}).status_code == 401
+    app.state.worker.stop()
+
+
 def test_foreign_host_rejected(client):
     r = client.get("/api/ping", headers={"x-stemdeck-token": TOKEN, "host": "evil.example:50123"})
     assert r.status_code == 403

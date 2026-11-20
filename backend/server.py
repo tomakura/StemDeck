@@ -49,6 +49,14 @@ def create_app(*, token: str, port: int, dist_dir: Path | None, data_dir: Path,
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
         return await call_next(request)
 
+    if extra_origins:
+        # --dev: the UI is served by Vite on another origin. Added after the
+        # guard so it sits outside it and answers preflights (which carry no
+        # token); actual requests still pass the token check.
+        from fastapi.middleware.cors import CORSMiddleware
+        app.add_middleware(CORSMiddleware, allow_origins=list(extra_origins),
+                           allow_methods=["*"], allow_headers=[TOKEN_HEADER, "content-type"])
+
     @app.get("/api/ping")
     def ping():
         return {"ok": True, "time": time.time()}
