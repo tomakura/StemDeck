@@ -18,7 +18,10 @@
     <label class="opt" class:sel={chosen === m.id}>
       <input type="radio" name="model" checked={chosen === m.id} onchange={() => (chosen = m.id)} />
       <span>
-        <b>{m.label}</b> {m.stems.length}ステム{#if m.id === current}<span class="cur">今のモデル</span>{/if}<br />
+        <b>{m.label}</b> {m.stems.length}ステム{#if m.id === current}<span class="cur">今のモデル</span>{/if}
+        {#if app.modelStatus[m.id] && !app.modelStatus[m.id].downloaded}
+          <span class="dl" title="分離の前に自動でダウンロードする">未ダウンロード{m.size_mb ? `（約${m.size_mb}MB）` : ''}</span>
+        {/if}<br />
         <small class="muted">{m.stems.map((s) => NAMES[s] ?? s).join(' / ')}{m.size_mb ? `・約${m.size_mb}MB` : ''}</small>
         {#if m.note}<br /><small class="faint">{m.note}</small>{/if}
       </span>
@@ -87,7 +90,7 @@
 
 {#if app.job}
   <div class="job">
-    <span>{app.job.label}</span>
+    <span>{app.job.phase === 'download' ? 'モデルをダウンロード中…' : app.job.label}</span>
     <div class="bar"><div style:width="{Math.round(app.job.progress * 100)}%"></div></div>
     <span class="mono muted">{Math.round(app.job.progress * 100)}%</span>
     <button class="small" onclick={cancelJob}>キャンセル</button>
@@ -122,6 +125,7 @@
   .opt input { margin-top: 4px; accent-color: var(--accent); }
   b { font-weight: 500; margin-right: 6px; }
   .cur { margin-left: 8px; padding: 1px 6px; font-size: 10px; border-radius: 4px; background: var(--accent-bg); color: #ecebff; }
+  .dl { margin-left: 8px; padding: 1px 6px; font-size: 10px; border-radius: 4px; background: #4a3b12; color: #fbe3b0; }
   .note2 { font-size: 11px; line-height: 1.6; margin: 4px 0 0; }
   .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   table { border-collapse: collapse; width: 100%; }

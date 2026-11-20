@@ -2,7 +2,7 @@
 // the engine is driven only from here.
 import { Engine } from '../audio/engine'
 import {
-  api, connectEvents, native, type AnalysisView, type ModelInfo, type Peaks, type Project, type ProjectSummary,
+  api, connectEvents, native, type AnalysisView, type ModelInfo, type ModelStatus, type Peaks, type Project, type ProjectSummary,
   type ServerEvent, type Settings,
 } from './api'
 import { Grid, keyToBackend, parseKey, segmentAtBar, transpose, type Key } from './music'
@@ -23,12 +23,14 @@ export const app = $state({
   rulerBars: true,
   snap: true,
   // background work
-  job: null as { id: number; kind: string; progress: number; label: string } | null,
+  job: null as { id: number; kind: string; progress: number; label: string; phase?: 'download' | 'separate' } | null,
   error: null as string | null,
   notice: null as string | null,
   dialog: null as null | 'import' | 'reseparate' | 'settings' | 'shortcuts',
   settings: null as Settings | null,
   models: [] as ModelInfo[],
+  modelStatus: {} as Record<string, ModelStatus>,
+  downloads: {} as Record<string, { job: number; progress: number }>, // model id -> running download
   pendingImport: null as { path?: string; file?: File; name: string } | null,
 })
 
@@ -195,8 +197,17 @@ export function cancelJob() {
 }
 
 function onEvent(e: ServerEvent) {
+  if (e.type === 'job' && e.kind === 'download' && e.model) {
+    onDownloadEvent(e)
+    return
+  }
+  if (e.type === 'project' && e.status === 'ready') refreshModelStatus() // a separation may have fetched weights
   if (e.type === 'job') {
     const job = app.job
+    // a separation that first fetches its model says so in the label
+    if (job && e.id === job.id && e.state === 'running' && (job.kind === 'separate' || job.kind === 'reseparate')) {
+      job.phase = e.phase ?? job.phase
+    }
     if (!job || e.id !== job.id) return
     if (e.state === 'running') job.progress = e.progress ?? job.progress
     else if (e.state === 'error') { app.error = `処理に失敗しました: ${e.error}`; app.job = null }
@@ -485,9 +496,46 @@ export async function exportMix() {
 function localStorageGet(k: string) { try { return localStorage.getItem('stemdeck.' + k) } catch { return null } }
 function localStorageSet(k: string, v: string) { try { localStorage.setItem('stemdeck.' + k, v) } catch { /* ignore */ } }
 
+// ---------------------------------------------------------------- model manager
+
+export async function refreshModelStatus() {
+  try { app.modelStatus = await api.modelsStatus() } catch { /* shown elsewhere */ }
+}
+
+export async function downloadModel(id: string) {
+  try {
+    const { job } = await api.downloadModel(id)
+    app.downloads[id] = { job, progress: 0 }
+  } catch (e: any) { app.error = `ダウンロードを始められませんでした: ${e.message}` }
+}
+
+export function cancelDownload(id: string) {
+  const d = app.downloads[id]
+  if (d) api.cancelJob(d.job).catch(() => {})
+}
+
+export async function deleteModel(id: string) {
+  try {
+    await api.deleteModel(id)
+    await refreshModelStatus()
+  } catch (e: any) { app.error = `削除できませんでした: ${e.message}` }
+}
+
+function onDownloadEvent(e: Extract<ServerEvent, { type: 'job' }>) {
+  const id = e.model!
+  if (e.state === 'running') app.downloads[id] = { job: e.id, progress: e.progress ?? 0 }
+  else if (e.state === 'queued') app.downloads[id] ??= { job: e.id, progress: 0 }
+  else {
+    delete app.downloads[id]
+    if (e.state === 'error') app.error = `ダウンロードに失敗しました: ${e.error}`
+    refreshModelStatus()
+  }
+}
+
 export async function loadSettings() {
   try {
     const [s, models] = await Promise.all([api.getSettings(), api.models()])
+    refreshModelStatus()
     app.settings = s.settings
     app.models = models
     engine?.setQuality(s.settings.realtime_quality)

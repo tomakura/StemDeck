@@ -55,6 +55,7 @@ export type Settings = {
   hq_playback: boolean
 }
 export type ModelInfo = { id: string; label: string; stems: string[]; size_mb?: number; note?: string }
+export type ModelStatus = { downloaded: boolean; bytes: number; downloading?: number | null }
 
 /** /api/separation/models ({id: {label, stems, ...}}, default first) -> list. */
 function normalizeModels(raw: Record<string, Omit<ModelInfo, 'id'>>): ModelInfo[] {
@@ -86,6 +87,9 @@ export const api = {
     call<{ project: Project; job: number }>(
       'POST', `/api/projects/upload?filename=${encodeURIComponent(file.name)}&model=${encodeURIComponent(m.id)}`,
       undefined, file),
+  modelsStatus: () => call<Record<string, ModelStatus>>('GET', '/api/models/status'),
+  downloadModel: (id: string) => call<{ job: number }>('POST', `/api/models/${id}/download`),
+  deleteModel: (id: string) => call<ModelStatus & { freed: number }>('DELETE', `/api/models/${id}`),
   reseparate: (id: string, m: ModelInfo) =>
     call<{ project: Project; job: number }>('POST', `/api/projects/${id}/separate`, { model: m.id }),
   models: async () =>
@@ -112,7 +116,8 @@ export const api = {
 }
 
 export type ServerEvent =
-  | { type: 'job'; id: number; kind: string; state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'; progress?: number; project?: string; error?: string; result?: unknown }
+  | { type: 'job'; id: number; kind: string; state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'; progress?: number;
+      project?: string; model?: string; phase?: 'download' | 'separate'; error?: string; result?: unknown }
   | { type: 'project'; id: string; status: string; error?: string; reseparated?: boolean }
   | { type: 'analysis'; id: string; status: string; error?: string }
   | { type: 'hq'; project: string; version: number; stem: string; index: number; src_start: number; src_end: number;

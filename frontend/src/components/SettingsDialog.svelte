@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { app, defaultModelId, reanalyze, setSetting } from '../lib/store.svelte'
+  import { onMount } from 'svelte'
+  import {
+    app, cancelDownload, defaultModelId, deleteModel, downloadModel, reanalyze, refreshModelStatus, setSetting,
+  } from '../lib/store.svelte'
+
+  onMount(() => { refreshModelStatus() })
 
   const s = $derived(app.settings)
   let sensitivityChanged = $state(false)
@@ -21,6 +26,32 @@
           </select>
         </label>
         <p class="hint">取り込みのときに最初から選ばれているモデル。取り込みのたびに変えることもできる。</p>
+      </section>
+
+      <section>
+        <h3>モデル</h3>
+        {#each app.models as m (m.id)}
+          {@const st = app.modelStatus[m.id]}
+          {@const dl = app.downloads[m.id]}
+          <div class="model">
+            <div class="mname">
+              <span>{m.label}</span>
+              <small class="faint">{m.stems.length}ステム{m.size_mb ? `・約${m.size_mb}MB` : ''}</small>
+            </div>
+            {#if dl}
+              <div class="bar"><div style:width="{Math.round(dl.progress * 100)}%"></div></div>
+              <span class="mono pct">{Math.round(dl.progress * 100)}%</span>
+              <button class="small" onclick={() => cancelDownload(m.id)}>中止</button>
+            {:else if st?.downloaded}
+              <span class="ok">ダウンロード済み</span>
+              <button class="small" onclick={() => { if (confirm(`${m.label} を削除する？（約${Math.round(st.bytes / 2 ** 20)}MB）\n次に使うときにまたダウンロードされる。`)) deleteModel(m.id) }}>削除</button>
+            {:else}
+              <span class="faint">未ダウンロード</span>
+              <button class="small" onclick={() => downloadModel(m.id)}>ダウンロード</button>
+            {/if}
+          </div>
+        {/each}
+        <p class="hint">まだ落としていないモデルで分離すると、最初に自動でダウンロードする。</p>
       </section>
 
       <section>
@@ -92,4 +123,12 @@
   .seg button { min-width: 64px; }
   .hint { margin: 4px 0 6px; font-size: 11px; color: var(--text-3); line-height: 1.6; }
   .btns { display: flex; justify-content: flex-end; margin-top: 14px; }
+  .model { display: flex; align-items: center; gap: 8px; min-height: 32px; border-bottom: 1px solid var(--line); }
+  .model:last-of-type { border-bottom: none; }
+  .mname { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+  .mname span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ok { color: var(--ok); font-size: 11px; }
+  .bar { width: 110px; height: 6px; background: var(--bg-0); border-radius: 3px; overflow: hidden; }
+  .bar div { height: 100%; background: var(--accent); transition: width 0.2s; }
+  .pct { width: 34px; text-align: right; font-size: 11px; color: var(--text-2); }
 </style>
