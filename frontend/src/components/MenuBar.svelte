@@ -32,6 +32,8 @@
       'sep',
       { label: 'キーを元に戻す', run: () => setKey(0), disabled: !has() },
       { label: 'テンポを元に戻す', run: () => setTempo(1), disabled: !has() },
+      'sep',
+      { label: '設定…', key: 'Ctrl+,', run: () => (app.dialog = 'settings') },
     ] },
     { id: 'view', label: '表示', items: () => [
       { label: 'ルーラーを小節で表示', run: () => setPref('rulerBars', true), check: app.rulerBars },
@@ -98,7 +100,7 @@
 <style>
   .menubar { display: flex; align-items: center; gap: 2px; padding: 2px 6px; background: #101114; border-bottom: 1px solid var(--line); }
   .top { position: relative; }
-  .top > button { height: 22px; color: var(--text-2); padding: 0 9px; }
+  .top > button { height: 22px; color: var(--text-2); padding: 0 9px; white-space: nowrap; }
   .top > button.open, .top > button:hover { color: #fff; background: var(--bg-3); }
   .drop {
     position: absolute; top: 24px; left: 0; z-index: 30; min-width: 250px; padding: 4px;
@@ -111,5 +113,5 @@
   .lab { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
   .kb { font-size: 11px; margin-left: 16px; }
   .sep { height: 1px; margin: 4px 2px; background: var(--line-2); }
-  .title { margin-left: auto; padding-right: 6px; font-size: 11px; }
+  .title { margin-left: auto; padding-right: 6px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 </style>

@@ -27,6 +27,7 @@
     const ctrl = e.ctrlKey || e.metaKey
     if (ctrl && e.key.toLowerCase() === 'o') { e.preventDefault(); chooseAudio(pickFile); return }
     if (ctrl && e.key.toLowerCase() === 'e') { e.preventDefault(); exportMix(); return }
+    if (ctrl && e.key === ',') { e.preventDefault(); app.dialog = 'settings'; return }
     if (ctrl || e.altKey || !app.project) return
     const g = grid()
     const step = (dir: number) => {

@@ -13,6 +13,15 @@ import SignalsmithStretch from 'signalsmith-stretch'
 type Stretch = AudioWorkletNode & {
   schedule(o: Record<string, number | boolean>): void
   addBuffers(b: Float32Array[]): Promise<number>
+  configure(o: Record<string, number | boolean | string | null>): void
+}
+
+export type Quality = 'standard' | 'high'
+// "high" keeps the default block but analyses 2x more often (more overlap,
+// smoother tonal sound, about twice the CPU per stem).
+const QUALITY: Record<Quality, Record<string, number | string | null>> = {
+  standard: { blockMs: null, preset: 'default' },
+  high: { blockMs: 120, intervalMs: 15 },
 }
 
 export type StemState = { gainDb: number; mute: boolean; solo: boolean; keyFollow: boolean }
@@ -33,6 +42,7 @@ export class Engine {
 
   duration = 0
   playing = false
+  private quality: Quality = 'standard'
   private semitones = 0
   private rate = 1
   private loop = { enabled: false, start: 0, end: 0 }
@@ -58,6 +68,7 @@ export class Engine {
         ? [s.buffer.getChannelData(0), s.buffer.getChannelData(1)]
         : [s.buffer.getChannelData(0), s.buffer.getChannelData(0)]
       await node.addBuffers(ch)
+      node.configure(QUALITY[this.quality])
       const gain = new GainNode(this.ctx)
       node.connect(gain).connect(this.master)
       this.voices.push({ name: s.name, node, gain, state: { ...s.state } })
@@ -149,6 +160,11 @@ export class Engine {
     Object.assign(v.state, patch)
     this.applyGains()
     if (keyChanged) v.node.schedule({ output: this.ctx.currentTime + LEAD, semitones: this.semisFor(v) })
+  }
+
+  setQuality(q: Quality): void {
+    this.quality = q
+    for (const v of this.voices) v.node.configure(QUALITY[q])
   }
 
   setMaster(db: number): void {

@@ -1,9 +1,12 @@
 <script lang="ts">
   // Modal dialogs (import options, shortcuts), the background-job bar, errors.
-  import { app, cancelJob, startImport } from '../lib/store.svelte'
+  import { app, cancelJob, defaultModelId, startImport } from '../lib/store.svelte'
   import Icon from './Icon.svelte'
+  import SettingsDialog from './SettingsDialog.svelte'
 
-  let stems = $state<4 | 6>(4)
+  const NAMES: Record<string, string> = { vocals: 'Vocals', drums: 'Drums', bass: 'Bass', other: 'Other', guitar: 'Guitar', piano: 'Piano' }
+  let chosen = $state<string | null>(null)
+  $effect(() => { if (app.dialog === 'import') chosen = defaultModelId() })
 </script>
 
 {#if app.dialog === 'import' && app.pendingImport}
@@ -11,21 +14,27 @@
     <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="imp-title">
       <h2 id="imp-title">ステムに分離</h2>
       <p class="file mono">{app.pendingImport.name}</p>
-      <label class="opt" class:sel={stems === 4}>
-        <input type="radio" name="stems" checked={stems === 4} onchange={() => (stems = 4)} />
-        <span><b>4ステム</b> Vocals / Drums / Bass / Other<br /><small class="muted">htdemucs_ft・高品質（5分の曲で約30秒）</small></span>
-      </label>
-      <label class="opt" class:sel={stems === 6}>
-        <input type="radio" name="stems" checked={stems === 6} onchange={() => (stems = 6)} />
-        <span><b>6ステム</b> ＋ Guitar / Piano<br /><small class="muted">htdemucs_6s・実験的（ピアノの精度は低め）</small></span>
-      </label>
+      {#each app.models as m (m.id)}
+        <label class="opt" class:sel={chosen === m.id}>
+          <input type="radio" name="model" checked={chosen === m.id} onchange={() => (chosen = m.id)} />
+          <span>
+            <b>{m.label}</b> {m.stems.length}ステム<br />
+            <small class="muted">{m.stems.map((s) => NAMES[s] ?? s).join(' / ')}{m.size_mb ? `・約${m.size_mb}MB` : ''}</small>
+            {#if m.note}<br /><small class="faint">{m.note}</small>{/if}
+          </span>
+        </label>
+      {:else}
+        <p class="muted">モデルの一覧を読み込めませんでした。</p>
+      {/each}
       <div class="btns">
         <button onclick={() => (app.dialog = null)}>キャンセル</button>
-        <button class="on" onclick={() => startImport(stems)}>分離を開始</button>
+        <button class="on" disabled={!chosen} onclick={() => chosen && startImport(chosen)}>分離を開始</button>
       </div>
     </div>
   </div>
 {/if}
+
+{#if app.dialog === 'settings'}<SettingsDialog />{/if}
 
 {#if app.dialog === 'shortcuts'}
   <div class="scrim" role="presentation" onclick={() => (app.dialog = null)}>
@@ -41,6 +50,7 @@
           <tr><td>← / →</td><td>1拍戻る / 進む（Shift で1小節）</td></tr>
           <tr><td>Ctrl+O</td><td>音声ファイルを開く</td></tr>
           <tr><td>Ctrl+E</td><td>ミックスを書き出し</td></tr>
+          <tr><td>Ctrl+,</td><td>設定</td></tr>
           <tr><td>Ctrl+ホイール</td><td>タイムラインの拡大 / 縮小</td></tr>
           <tr><td>Alt+クリック</td><td>スナップせずにシーク</td></tr>
           <tr><td>波形をドラッグ</td><td>ループ区間を指定</td></tr>
@@ -81,7 +91,7 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.5); display: grid; place-items: center; }
-  .dlg { width: 440px; padding: 18px 20px; background: var(--bg-3); border: 1px solid var(--line-2); border-radius: 10px; }
+  .dlg { width: min(440px, calc(100vw - 24px)); padding: 18px 20px; background: var(--bg-3); border: 1px solid var(--line-2); border-radius: 10px; }
   h2 { margin: 0 0 8px; font-size: 15px; font-weight: 500; }
   .file { margin: 0 0 14px; color: var(--text-2); word-break: break-all; }
   .opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px; margin-bottom: 8px; border: 1px solid var(--line-2); border-radius: 6px; cursor: pointer; line-height: 1.6; }

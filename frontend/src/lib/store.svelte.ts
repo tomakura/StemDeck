@@ -1,7 +1,10 @@
 // App state + actions. Components read `app` and call the functions below;
 // the engine is driven only from here.
 import { Engine } from '../audio/engine'
-import { api, connectEvents, native, type AnalysisView, type Peaks, type Project, type ProjectSummary, type ServerEvent } from './api'
+import {
+  api, connectEvents, native, type AnalysisView, type ModelInfo, type Peaks, type Project, type ProjectSummary,
+  type ServerEvent, type Settings,
+} from './api'
 import { Grid, keyToBackend, parseKey, segmentAtBar, transpose, type Key } from './music'
 
 export const app = $state({
@@ -23,12 +26,20 @@ export const app = $state({
   job: null as { id: number; kind: string; progress: number; label: string } | null,
   error: null as string | null,
   notice: null as string | null,
-  dialog: null as null | 'import' | 'about' | 'shortcuts',
+  dialog: null as null | 'import' | 'settings' | 'shortcuts',
+  settings: null as Settings | null,
+  models: [] as ModelInfo[],
   pendingImport: null as { path?: string; file?: File; name: string } | null,
 })
 
 let engine: Engine | null = null
-const getEngine = () => (engine ??= new Engine())
+function getEngine(): Engine {
+  if (!engine) {
+    engine = new Engine()
+    if (app.settings) engine.setQuality(app.settings.realtime_quality)
+  }
+  return engine
+}
 
 // ---------------------------------------------------------------- derived helpers
 
@@ -139,13 +150,14 @@ export async function chooseAudio(fallbackInput: () => Promise<File | null>) {
   if (app.pendingImport) app.dialog = 'import'
 }
 
-export async function startImport(stems: 4 | 6) {
+export async function startImport(modelId: string) {
   const p = app.pendingImport
+  const model = app.models.find((m) => m.id === modelId)
   app.dialog = null
   app.pendingImport = null
-  if (!p) return
+  if (!p || !model) return
   try {
-    const r = p.path ? await api.createFromPath(p.path, stems) : await api.upload(p.file!, stems)
+    const r = p.path ? await api.createFromPath(p.path, model) : await api.upload(p.file!, model)
     app.job = { id: r.job, kind: 'separate', progress: 0, label: `分離中: ${p.name}` }
     awaiting = r.project.id
   } catch (e: any) {
@@ -377,10 +389,39 @@ export async function exportMix() {
 function localStorageGet(k: string) { try { return localStorage.getItem('stemdeck.' + k) } catch { return null } }
 function localStorageSet(k: string, v: string) { try { localStorage.setItem('stemdeck.' + k, v) } catch { /* ignore */ } }
 
+export async function loadSettings() {
+  try {
+    const [s, models] = await Promise.all([api.getSettings(), api.models()])
+    app.settings = s.settings
+    app.models = models
+    engine?.setQuality(s.settings.realtime_quality)
+  } catch (e: any) { app.error = e.message }
+}
+
+export async function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
+  if (!app.settings) return
+  const prev = app.settings[key]
+  app.settings[key] = value
+  try {
+    app.settings = (await api.updateSettings({ [key]: value } as Partial<Settings>)).settings
+    if (key === 'realtime_quality') engine?.setQuality(value as Settings['realtime_quality'])
+  } catch (e: any) {
+    app.settings[key] = prev
+    app.error = `設定を保存できませんでした: ${e.message}`
+  }
+}
+
+/** Model preselected in the import dialog. */
+export function defaultModelId(): string | null {
+  const want = app.settings?.default_model
+  return app.models.find((m) => m.id === want)?.id ?? app.models[0]?.id ?? null
+}
+
 export async function boot() {
   connectEvents(onEvent)
   app.rulerBars = localStorageGet('rulerBars') !== '0'
   app.snap = localStorageGet('snap') !== '0'
+  await loadSettings()
   await refreshRecent()
   const last = localStorageGet('lastProject')
   if (last && app.recent.some((p) => p.id === last && p.status === 'ready')) openProject(last)

@@ -45,7 +45,37 @@ export type AnalysisView = {
   overrides: Partial<Analysis> & { global_key?: string }
   effective: Analysis | null
 }
-export type Peaks = { samples_per_peak: number; sample_rate: number; stems: Record<string, number[]> }
+export type Settings = {
+  default_model: string | null
+  key_sensitivity: 'off' | 'low' | 'normal'
+  export_bit_depth: 16 | 24
+  export_normalize: boolean
+  realtime_quality: 'standard' | 'high'
+  hq_playback: boolean
+}
+export type ModelInfo = { id: string; label: string; stems: string[]; size_mb?: number; note?: string }
+
+/** /api/separation/models -> list. Accepts the new {id: {label, stems, ...}} shape
+ *  and the original {"4": "htdemucs_ft", "6": "htdemucs_6s"} one. */
+function normalizeModels(raw: Record<string, unknown>): ModelInfo[] {
+  return Object.entries(raw).map(([key, v]) => {
+    if (typeof v === 'string') {
+      const n = Number(key)
+      const stems = n === 6 ? ['drums', 'bass', 'other', 'vocals', 'guitar', 'piano'] : ['drums', 'bass', 'other', 'vocals']
+      return { id: v, label: v, stems, legacyStems: n } as ModelInfo & { legacyStems: number }
+    }
+    const m = v as Omit<ModelInfo, 'id'>
+    return { id: key, ...m }
+  })
+}
+
+export type Peaks ={ samples_per_peak: number; sample_rate: number; stems: Record<string, number[]> }
+
+/** Old API takes `stems` (4/6), new API takes a model id. */
+function modelParams(m: ModelInfo): { model: string } | { stems: number } {
+  const legacy = (m as ModelInfo & { legacyStems?: number }).legacyStems
+  return legacy ? { stems: legacy } : { model: m.id }
+}
 
 async function call<T>(method: string, path: string, body?: unknown, raw?: BodyInit): Promise<T> {
   const res = await fetch(base + path, {
@@ -64,11 +94,17 @@ async function call<T>(method: string, path: string, body?: unknown, raw?: BodyI
 export const api = {
   listProjects: () => call<ProjectSummary[]>('GET', '/api/projects'),
   getProject: (id: string) => call<Project>('GET', `/api/projects/${id}`),
-  createFromPath: (path: string, stems: number) =>
-    call<{ project: Project; job: number }>('POST', '/api/projects', { path, stems }),
-  upload: (file: File, stems: number) =>
-    call<{ project: Project; job: number }>(
-      'POST', `/api/projects/upload?filename=${encodeURIComponent(file.name)}&stems=${stems}`, undefined, file),
+  createFromPath: (path: string, m: ModelInfo) =>
+    call<{ project: Project; job: number }>('POST', '/api/projects', { path, ...modelParams(m) }),
+  upload: (file: File, m: ModelInfo) => {
+    const p = modelParams(m)
+    const q = 'model' in p ? `model=${encodeURIComponent(p.model)}` : `stems=${p.stems}`
+    return call<{ project: Project; job: number }>(
+      'POST', `/api/projects/upload?filename=${encodeURIComponent(file.name)}&${q}`, undefined, file)
+  },
+  models: async () => normalizeModels(await call<Record<string, unknown>>('GET', '/api/separation/models')),
+  getSettings: () => call<{ settings: Settings; defaults: Settings }>('GET', '/api/settings'),
+  updateSettings: (patch: Partial<Settings>) => call<{ settings: Settings; defaults: Settings }>('PATCH', '/api/settings', patch),
   updateProject: (id: string, patch: Partial<Pick<Project, 'name' | 'key' | 'tempo' | 'loop'>> & {
     mixer?: { stems?: Record<string, Partial<StemMix>>; master_db?: number }
   }) => call<Project>('PATCH', `/api/projects/${id}`, patch),
