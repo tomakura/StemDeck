@@ -33,7 +33,7 @@ try {
         & $Rc /nologo /fo "$(Join-Path $build 'stemdeck.res')" stemdeck.rc
         if ($LASTEXITCODE -ne 0) { throw 'Resource compilation failed' }
     } finally { Pop-Location }
-    & rustc --edition 2024 -C opt-level=s -C strip=symbols -C panic=abort -C "link-arg=$(Join-Path $build 'stemdeck.res')" launcher/main.rs -o "$build/StemDeck.exe"
+    & rustc --edition 2024 -C opt-level=s -C strip=symbols -C panic=abort -C target-feature=+crt-static -C "link-arg=$(Join-Path $build 'stemdeck.res')" launcher/main.rs -o "$build/StemDeck.exe"
     if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
     New-Item -ItemType Directory -Force "$stage/backend", "$stage/frontend", "$stage/assets" | Out-Null
     Copy-Item "$build/StemDeck.exe" $stage
