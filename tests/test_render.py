@@ -56,7 +56,7 @@ def test_plan_covers_output_contiguously():
 
 @pytest.mark.parametrize("semis,tempo", CASES)
 def test_chunked_matches_full_render(audio, semis, tempo):
-    full = R.stretch(audio, SR, semis, tempo, SETTINGS)
+    full = R.stretch_aligned(audio, SR, semis, tempo, SETTINGS)
     plans, chunked = render_chunked(audio, semis, tempo)
     n = min(full.shape[1], chunked.shape[1])
     assert abs(full.shape[1] - chunked.shape[1]) <= 2
@@ -115,6 +115,24 @@ def test_no_timing_drift(semis, tempo, chunked):
     # Constant latency is fine; growth over ~30 s of song is not (~1 ms tolerance).
     # R3 drifts by >1000 samples here; R2 stays within ~10.
     assert max(lags) - min(lags) <= 40, lags
+
+
+@pytest.mark.parametrize("semis,tempo", CASES + [(-12.0, 1.0), (5.0, 0.7)])
+@pytest.mark.parametrize("chunked", [False, True])
+def test_constant_offset_is_removed(semis, tempo, chunked):
+    """After alignment, pitched/stretched output lines up with the ideal timeline
+    (and therefore with drums and the realtime path) to within ~1 ms."""
+    audio, pos = click_track(12, seed=5)
+    y = render_chunked(audio, semis, tempo)[1] if chunked else R.stretch_aligned(audio, SR, semis, tempo, SETTINGS)
+    env = lambda v: np.convolve(np.abs(v), np.ones(1024) / 1024, "same")
+    ideal = np.zeros(y.shape[1] + SR, np.float32)
+    m = int(0.02 * SR)
+    for p in pos:
+        q = int(round(p / tempo))
+        ideal[q:q + m] += np.exp(-np.arange(m) / (0.003 * SR))
+    s = int(2 * SR / tempo)
+    lag = onset_lag(env(ideal), env(y[0]), s, s + int(6 * SR / tempo))
+    assert abs(lag) <= 45, lag
 
 
 def test_order_nearest_first():

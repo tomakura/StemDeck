@@ -11,6 +11,7 @@ baked in (equal-power), so playback just sums chunks scheduled at O_i.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -57,6 +58,48 @@ def stretch(audio: np.ndarray, sr: int, semitones: float, tempo: float,
                         transient_mode=settings.transient_mode)
 
 
+@functools.lru_cache(maxsize=256)
+def measure_offset(sr: int, semis: float, tempo: float, settings: RenderSettings) -> int:
+    """Constant delay (output samples, + = late) Rubber Band adds for these
+    settings. It is a few ms and differs per (semis, tempo), which would misalign
+    pitched stems vs drums and HQ chunks vs the realtime path. Measured once on
+    a click track by envelope cross-correlation."""
+    if semis == 0 and tempo == 1.0:
+        return 0
+    rng = np.random.default_rng(0)
+    n = int(6 * sr)
+    x = np.zeros(n, np.float32)
+    pos = np.cumsum(rng.uniform(0.12, 0.3, 40) * sr).astype(int)
+    pos = pos[(pos > sr // 2) & (pos < n - sr // 2)]
+    m = int(0.02 * sr)
+    for p in pos:
+        x[p:p + m] += rng.standard_normal(m) * np.exp(-np.arange(m) / (0.003 * sr)) * 0.5
+    y = stretch(np.stack([x, x]), sr, semis, tempo, settings)[0]
+    ideal = np.zeros(len(y), np.float32)
+    for p in pos:
+        q = out_length(p, tempo)
+        ideal[q:q + m] += np.exp(-np.arange(min(m, len(ideal) - q)) / (0.003 * sr))
+    w = np.ones(1024, np.float32) / 1024
+    a = np.convolve(ideal, w, "same")
+    b = np.convolve(np.abs(y), w, "same")
+    max_lag = int(0.03 * sr)
+    s, e = max_lag + int(0.3 * sr / tempo), len(a) - max_lag - int(0.3 * sr / tempo)
+    c = np.correlate(b[s - max_lag:e + max_lag], a[s:e], "valid")
+    return int(np.argmax(c)) - max_lag
+
+
+def stretch_aligned(audio: np.ndarray, sr: int, semis: float, tempo: float,
+                    settings: RenderSettings = RenderSettings()) -> np.ndarray:
+    """stretch() with the constant offset removed and length = out_length(n)."""
+    y = stretch(audio, sr, semis, tempo, settings)
+    d = measure_offset(sr, semis, tempo, settings)
+    n_out = out_length(audio.shape[1], tempo)
+    y = y[:, d:] if d >= 0 else np.pad(y, ((0, 0), (-d, 0)))
+    if y.shape[1] < n_out:
+        y = np.pad(y, ((0, 0), (0, n_out - y.shape[1])))
+    return np.ascontiguousarray(y[:, :n_out])
+
+
 def out_length(n_src: int, tempo: float) -> int:
     return int(round(n_src / tempo))
 
@@ -93,9 +136,12 @@ def render_chunk(audio: np.ndarray, sr: int, plan: ChunkPlan, semitones: float, 
     a = max(0, plan.src_start - pad)
     b = min(n_src, need_src_end + pad)
     y = stretch(audio[:, a:b], sr, semitones, tempo, settings)
-    # Output sample k of y corresponds to source a + k*tempo.
-    off = plan.out_start - out_length(a, tempo)
-    seg = y[:, max(0, off): off + plan.out_len]
+    # Output sample k of y corresponds to source a + k*tempo (+ the constant offset).
+    off = plan.out_start - out_length(a, tempo) + measure_offset(sr, semitones, tempo, settings)
+    if off < 0:  # negative offset at the very start of the song
+        y = np.pad(y, ((0, 0), (-off, 0)))
+        off = 0
+    seg = y[:, off: off + plan.out_len]
     if seg.shape[1] < plan.out_len:  # stretcher may round short at the very end
         seg = np.pad(seg, ((0, 0), (0, plan.out_len - seg.shape[1])))
     seg = seg.copy()
