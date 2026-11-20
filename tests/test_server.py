@@ -11,8 +11,8 @@ ORIGIN = BASE
 
 
 @pytest.fixture
-def client():
-    app = create_app(token=TOKEN, port=PORT, dist_dir=None)
+def client(tmp_path):
+    app = create_app(token=TOKEN, port=PORT, dist_dir=None, data_dir=tmp_path)
     with TestClient(app, base_url=BASE) as c:
         yield c
     app.state.worker.stop()

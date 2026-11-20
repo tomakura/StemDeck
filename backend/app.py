@@ -63,7 +63,8 @@ def main(argv: list[str] | None = None) -> None:
     port = args.port or free_port()
     token = args.token or secrets.token_urlsafe(24)
     extra = (VITE_ORIGIN,) if args.dev else ()
-    app = create_app(token=token, port=port, dist_dir=None if args.dev else DIST, extra_origins=extra)
+    app = create_app(token=token, port=port, dist_dir=None if args.dev else DIST,
+                     data_dir=ROOT / "data", extra_origins=extra)
 
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, name="stemdeck-api", daemon=True)

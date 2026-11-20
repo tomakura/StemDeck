@@ -10,19 +10,25 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .api_projects import build_router
 from .events import EventBus
+from .project import ProjectStore
 from .worker import Job, Worker
 
 TOKEN_HEADER = "x-stemdeck-token"
 
 
-def create_app(*, token: str, port: int, dist_dir: Path | None,
-               extra_origins: tuple[str, ...] = ()) -> FastAPI:
+def create_app(*, token: str, port: int, dist_dir: Path | None, data_dir: Path,
+               extra_origins: tuple[str, ...] = (), separator=None, decoder=None) -> FastAPI:
     app = FastAPI(title="StemDeck", docs_url=None, redoc_url=None, openapi_url=None)
     bus = EventBus()
     worker = Worker(bus)
+    store = ProjectStore(data_dir)
     app.state.bus = bus
     app.state.worker = worker
+    app.state.store = store
+    overrides = {k: v for k, v in (("separator", separator), ("decoder", decoder)) if v is not None}
+    app.include_router(build_router(store, worker, bus, **overrides))
 
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}", *extra_origins}

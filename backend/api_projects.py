@@ -1,0 +1,132 @@
+"""Project + separation API (mounted under /api by server.create_app)."""
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+from typing import Any, Callable
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from . import separation
+from .events import EventBus
+from .project import ProjectNotFound, ProjectStore
+from .worker import Job, Worker
+
+Separator = Callable[..., dict]  # same signature as separation.separate
+
+
+class CreateFromPath(BaseModel):
+    path: str
+    stems: int = Field(4, description="4 or 6")
+
+
+def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
+                 separator: Separator = separation.separate,
+                 decoder: Callable[[Path], Any] = separation.decode) -> APIRouter:
+    r = APIRouter(prefix="/api")
+
+    def not_found(e: Exception):
+        return HTTPException(404, f"not found: {e}")
+
+    def check_stems(n: int) -> None:
+        if n not in separation.MODELS:
+            raise HTTPException(422, f"stems must be one of {sorted(separation.MODELS)}")
+
+    def start(source: Path, stem_count: int) -> dict:
+        project = store.create(source, stem_count, separation.MODELS[stem_count])
+        pid = project["id"]
+        bus.publish({"type": "project", "id": pid, "status": "separating"})
+
+        def run(job: Job):
+            try:
+                audio = decoder(store.dir(pid) / project["source"])
+                stems = separator(audio, stem_count,
+                                  on_progress=lambda p: job.progress(p, project=pid),
+                                  cancelled=job.cancel.is_set)
+                store.save_stems(pid, stems, separation.SAMPLE_RATE)
+                bus.publish({"type": "project", "id": pid, "status": "ready"})
+                return {"project": pid}
+            except separation.Cancelled:
+                store.set_status(pid, "cancelled")
+                bus.publish({"type": "project", "id": pid, "status": "cancelled"})
+                return None
+            except Exception as e:
+                store.set_status(pid, "error", str(e))
+                bus.publish({"type": "project", "id": pid, "status": "error", "error": str(e)})
+                raise
+
+        job = worker.submit("separate", run)
+        return {"project": store.get(pid), "job": job.id}
+
+    @r.post("/projects")
+    def create_from_path(body: CreateFromPath):
+        """Path comes from the native file dialog (pywebview)."""
+        check_stems(body.stems)
+        path = Path(body.path)
+        if not path.is_file():
+            raise HTTPException(422, "file not found")
+        return start(path, body.stems)
+
+    @r.post("/projects/upload")
+    async def create_from_upload(request: Request, filename: str, stems: int = 4):
+        """Raw request body = the audio file (browser dev mode, no native dialog)."""
+        check_stems(stems)
+        suffix = Path(filename).suffix.lower()[:8] or ".bin"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"{Path(filename).stem[:80] or 'upload'}{suffix}"
+            with path.open("wb") as f:
+                async for chunk in request.stream():
+                    f.write(chunk)
+            if path.stat().st_size == 0:
+                raise HTTPException(422, "empty upload")
+            return start(path, stems)
+
+    @r.get("/projects")
+    def list_projects():
+        return store.list()
+
+    @r.get("/projects/{pid}")
+    def get_project(pid: str):
+        try:
+            return store.get(pid)
+        except ProjectNotFound as e:
+            raise not_found(e)
+
+    @r.patch("/projects/{pid}")
+    def update_project(pid: str, patch: dict[str, Any]):
+        try:
+            return store.update(pid, patch)
+        except ProjectNotFound as e:
+            raise not_found(e)
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            raise HTTPException(422, str(e))
+
+    @r.delete("/projects/{pid}")
+    def delete_project(pid: str):
+        try:
+            store.delete(pid)
+        except ProjectNotFound as e:
+            raise not_found(e)
+        return {"ok": True}
+
+    @r.get("/projects/{pid}/stems/{name}")
+    def get_stem(pid: str, name: str):
+        try:
+            return FileResponse(store.stem_path(pid, name), media_type="audio/flac")
+        except ProjectNotFound as e:
+            raise not_found(e)
+
+    @r.get("/projects/{pid}/peaks")
+    def get_peaks(pid: str):
+        try:
+            return FileResponse(store.peaks_path(pid), media_type="application/json")
+        except ProjectNotFound as e:
+            raise not_found(e)
+
+    @r.get("/separation/models")
+    def models():
+        return {str(k): v for k, v in separation.MODELS.items()}
+
+    return r
