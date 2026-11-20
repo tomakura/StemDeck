@@ -34,8 +34,16 @@ def wav_bytes(seconds=1.5, sr=48000, channels=1):
     return buf.getvalue()
 
 
-def make_client(tmp_path, separator=fake_separator):
-    app = create_app(token=TOKEN, port=PORT, dist_dir=None, data_dir=tmp_path / "data", separator=separator)
+def fake_analyzer(stems, sr):
+    return {"version": 1, "bpm": 120.0, "beats": [0.5, 1.0, 1.5, 2.0], "beats_per_bar": 4,
+            "downbeat_offset": 0, "beat_confidence": 1.0, "downbeat_confidence": 1.0,
+            "key_segments": [{"start_bar": 0, "end_bar": 1, "key": "A minor", "confidence": 0.9}],
+            "global_key": {"key": "A minor", "confidence": 0.9}}
+
+
+def make_client(tmp_path, separator=fake_separator, analyzer=fake_analyzer):
+    app = create_app(token=TOKEN, port=PORT, dist_dir=None, data_dir=tmp_path / "data",
+                     separator=separator, analyzer=analyzer)
     return app, TestClient(app, base_url=BASE)
 
 
@@ -128,4 +136,58 @@ def test_project_api_requires_token(tmp_path):
     app, client = make_client(tmp_path)
     with client:
         assert client.get("/api/projects").status_code == 401
+    app.state.worker.stop()
+
+
+def wait_for_analysis(ws, pid):
+    while True:
+        ev = ws.receive_json()
+        if ev.get("type") == "analysis" and ev["id"] == pid and ev["status"] in ("ready", "error"):
+            return ev
+
+
+def test_analysis_runs_after_separation_with_real_analyzer(tmp_path):
+    """Separator returns a synthetic song (120 BPM, A minor -> C minor); the real
+    analyzer runs automatically, then overrides and re-analysis via the API."""
+    from tests.test_analysis import A_MINOR, C_MINOR, song
+
+    stems, _, _ = song(A_MINOR * 2 + C_MINOR * 2, bpm=120, pickup=1)
+
+    def song_separator(audio, stem_count, *, on_progress, cancelled):
+        on_progress(1.0)
+        return stems
+
+    from backend import analysis
+    app, client = make_client(tmp_path, song_separator, analyzer=analysis.analyze)
+    with client, client.websocket_connect(f"/ws?token={TOKEN}", headers={"origin": BASE}) as ws:
+        pid = client.post("/api/projects/upload?filename=s.wav", content=wav_bytes(), headers=H).json()["project"]["id"]
+        assert client.post(f"/api/projects/{pid}/analysis", headers=H).status_code == 409  # still separating
+        assert wait_for_analysis(ws, pid)["status"] == "ready"
+
+        view = client.get(f"/api/projects/{pid}/analysis", headers=H).json()
+        assert view["status"] == "ready" and view["overrides"] == {}
+        auto = view["auto"]
+        assert abs(auto["bpm"] - 120) <= 1
+        assert [s["key"] for s in auto["key_segments"]] == ["A minor", "C minor"]
+        assert view["effective"] == auto
+
+        r = client.patch(f"/api/projects/{pid}/analysis/overrides", headers=H,
+                         json={"bpm": auto["bpm"] * 2, "global_key": "C minor"})
+        assert r.status_code == 200, r.text
+        v = r.json()
+        assert v["overrides"]["global_key"] == "C minor"
+        assert len(v["effective"]["beats"]) == 2 * len(auto["beats"]) - 1
+        assert v["auto"] == auto  # automatic result untouched
+        assert client.patch(f"/api/projects/{pid}/analysis/overrides", headers=H,
+                            json={"downbeat_offset": 9}).status_code == 422
+
+        # re-analysis replaces auto but keeps the user's corrections
+        assert client.post(f"/api/projects/{pid}/analysis", headers=H).status_code == 200
+        assert wait_for_analysis(ws, pid)["status"] == "ready"
+        v = client.get(f"/api/projects/{pid}/analysis", headers=H).json()
+        assert v["overrides"]["global_key"] == "C minor" and v["effective"]["global_key"]["key"] == "C minor"
+
+        # clearing an override falls back to the automatic value
+        v = client.patch(f"/api/projects/{pid}/analysis/overrides", headers=H, json={"global_key": None, "bpm": None}).json()
+        assert v["overrides"] == {} and v["effective"]["global_key"]["key"] == auto["global_key"]["key"]
     app.state.worker.stop()

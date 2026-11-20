@@ -84,6 +84,9 @@ class ProjectStore:
             "sample_rate": None, "length": None, "stems": [],
             "mixer": default_mixer([]), "key": 0, "tempo": 1.0,
             "loop": {"enabled": False, "start": 0, "end": 0},
+            # automatic analysis (backend/analysis.py) and the user's corrections, kept apart
+            "analysis_status": "pending", "analysis_error": None,
+            "analysis": None, "analysis_overrides": {},
         }
         _write_json_atomic(d / "project.json", project)
         return project
@@ -162,6 +165,36 @@ class ProjectStore:
             p.update(stems=list(stems), sample_rate=sample_rate, length=length,
                      mixer=default_mixer(list(stems)), status="ready", error=None)
             p["loop"] = {"enabled": False, "start": 0, "end": length}
+            return self._save(p)
+
+    def load_stems(self, pid: str) -> tuple[dict[str, np.ndarray], int]:
+        p = self.get(pid)
+        stems, sr = {}, p["sample_rate"]
+        for name in p["stems"]:
+            data, sr = sf.read(self.dir(pid) / "stems" / f"{name}.flac", dtype="float32", always_2d=True)
+            stems[name] = data.T
+        return stems, sr
+
+    def set_analysis(self, pid: str, status: str, result: dict | None = None,
+                     error: str | None = None) -> dict:
+        with self._lock:
+            p = self.get(pid)
+            p["analysis_status"], p["analysis_error"] = status, error
+            if result is not None:
+                p["analysis"] = result
+            return self._save(p)
+
+    def update_analysis_overrides(self, pid: str, patch: dict) -> dict:
+        """patch is already validated; a None value removes that override."""
+        with self._lock:
+            p = self.get(pid)
+            o = dict(p.get("analysis_overrides") or {})
+            for k, v in patch.items():
+                if v is None:
+                    o.pop(k, None)
+                else:
+                    o[k] = v
+            p["analysis_overrides"] = o
             return self._save(p)
 
     def stem_path(self, pid: str, name: str) -> Path:

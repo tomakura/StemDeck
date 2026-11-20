@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import separation
+from . import analysis, separation
 from .events import EventBus
 from .project import ProjectNotFound, ProjectStore
 from .worker import Job, Worker
@@ -24,7 +24,8 @@ class CreateFromPath(BaseModel):
 
 def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
                  separator: Separator = separation.separate,
-                 decoder: Callable[[Path], Any] = separation.decode) -> APIRouter:
+                 decoder: Callable[[Path], Any] = separation.decode,
+                 analyzer: Callable[..., dict] = analysis.analyze) -> APIRouter:
     r = APIRouter(prefix="/api")
 
     def not_found(e: Exception):
@@ -33,6 +34,33 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
     def check_stems(n: int) -> None:
         if n not in separation.MODELS:
             raise HTTPException(422, f"stems must be one of {sorted(separation.MODELS)}")
+
+    def submit_analysis(pid: str, stems: dict | None = None, sr: int | None = None):
+        """Queue tempo/beat/key analysis. Uses in-memory stems right after
+        separation; otherwise reloads them from the FLAC files."""
+        store.set_analysis(pid, "queued")
+        bus.publish({"type": "analysis", "id": pid, "status": "queued"})
+
+        def run(job: Job):
+            try:
+                store.set_analysis(pid, "running")
+                bus.publish({"type": "analysis", "id": pid, "status": "running"})
+                s, rate = (stems, sr) if stems is not None else store.load_stems(pid)
+                result = analyzer(s, rate)
+                store.set_analysis(pid, "ready", result=result)
+                bus.publish({"type": "analysis", "id": pid, "status": "ready"})
+                return {"project": pid}
+            except Exception as e:
+                store.set_analysis(pid, "error", error=str(e))
+                bus.publish({"type": "analysis", "id": pid, "status": "error", "error": str(e)})
+                raise
+
+        return worker.submit("analyze", run)
+
+    def analysis_view(p: dict) -> dict:
+        auto, overrides = p.get("analysis"), p.get("analysis_overrides") or {}
+        return {"status": p.get("analysis_status"), "error": p.get("analysis_error"),
+                "auto": auto, "overrides": overrides, "effective": analysis.effective(auto, overrides)}
 
     def start(source: Path, stem_count: int) -> dict:
         project = store.create(source, stem_count, separation.MODELS[stem_count])
@@ -47,6 +75,7 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
                                   cancelled=job.cancel.is_set)
                 store.save_stems(pid, stems, separation.SAMPLE_RATE)
                 bus.publish({"type": "project", "id": pid, "status": "ready"})
+                submit_analysis(pid, stems, separation.SAMPLE_RATE)
                 return {"project": pid}
             except separation.Cancelled:
                 store.set_status(pid, "cancelled")
@@ -124,6 +153,36 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
             return FileResponse(store.peaks_path(pid), media_type="application/json")
         except ProjectNotFound as e:
             raise not_found(e)
+
+    @r.get("/projects/{pid}/analysis")
+    def get_analysis(pid: str):
+        try:
+            return analysis_view(store.get(pid))
+        except ProjectNotFound as e:
+            raise not_found(e)
+
+    @r.patch("/projects/{pid}/analysis/overrides")
+    def update_overrides(pid: str, patch: dict[str, Any]):
+        """User corrections: bpm (x2 / /2 / tapped), downbeat_offset, global_key,
+        key_segments. null clears a field back to the automatic value."""
+        try:
+            p = store.get(pid)
+            clean = analysis.validate_overrides(patch, p.get("analysis"))
+            return analysis_view(store.update_analysis_overrides(pid, clean))
+        except ProjectNotFound as e:
+            raise not_found(e)
+        except (ValueError, TypeError, KeyError) as e:
+            raise HTTPException(422, str(e))
+
+    @r.post("/projects/{pid}/analysis")
+    def reanalyze(pid: str):
+        try:
+            p = store.get(pid)
+        except ProjectNotFound as e:
+            raise not_found(e)
+        if p["status"] != "ready":
+            raise HTTPException(409, "stems are not ready")
+        return {"job": submit_analysis(pid).id}
 
     @r.get("/separation/models")
     def models():
