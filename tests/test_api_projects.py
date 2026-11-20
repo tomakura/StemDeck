@@ -95,7 +95,7 @@ def test_create_from_path_and_six_stems(tmp_path):
     with client, client.websocket_connect(f"/ws?token={TOKEN}", headers={"origin": BASE}) as ws:
         r = client.post("/api/projects", json={"path": str(src), "stems": 6}, headers=H)
         pid = r.json()["project"]["id"]
-        assert r.json()["project"]["model"] == "htdemucs_6s"
+        assert r.json()["project"]["model"] == "bs_roformer_sw"  # default for 6 stems
         assert wait_for_project(ws, pid)[0]["status"] == "ready"
         assert len(client.get(f"/api/projects/{pid}", headers=H).json()["stems"]) == 6
         assert client.post("/api/projects", json={"path": str(src), "stems": 5}, headers=H).status_code == 422

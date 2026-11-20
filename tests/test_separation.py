@@ -73,7 +73,8 @@ def test_cancel_raises_before_finishing():
 
 
 def test_resolve_model():
-    assert S.resolve_model(4) == "htdemucs_ft" and S.resolve_model("6") == "htdemucs_6s"
+    assert S.resolve_model(4) == "bs_roformer_4s" and S.resolve_model("6") == "bs_roformer_sw"
+    assert next(iter(S.MODELS)) == "bs_roformer_sw"  # default when settings.default_model is null
     assert S.resolve_model("bs_roformer_sw") == "bs_roformer_sw"
     for bad in (5, "nope"):
         with pytest.raises(ValueError):

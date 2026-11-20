@@ -22,17 +22,9 @@ CANONICAL_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 MODELS_DIR = Path(__file__).resolve().parent.parent / "data" / "models"
 
 # id -> description. "engine" picks the loader; "source" says where weights come from.
+# Order matters: the first entry is the default when settings.default_model is null
+# (BS-RoFormer chosen over Demucs in the listening test, see docs/models.md).
 MODELS: dict[str, dict] = {
-    "htdemucs_ft": {
-        "label": "Demucs htdemucs_ft", "engine": "demucs", "source": "htdemucs_ft",
-        "stems": ["vocals", "drums", "bass", "other"], "size_mb": 320,
-        "note": "安定した定番。4モデルの合議で遅め",
-    },
-    "htdemucs_6s": {
-        "label": "Demucs htdemucs_6s", "engine": "demucs", "source": "htdemucs_6s",
-        "stems": ["vocals", "drums", "bass", "guitar", "piano", "other"], "size_mb": 55,
-        "note": "実験的。ピアノの精度は低め",
-    },
     "bs_roformer_sw": {
         "label": "BS-RoFormer SW", "engine": "bs_roformer",
         "source": {"registry": "roformer-model-bs-roformer-sw-by-jarredou"},
@@ -48,9 +40,19 @@ MODELS: dict[str, dict] = {
         "stems": ["vocals", "drums", "bass", "other"], "size_mb": 503,
         "note": "MUSDB18HQ（100曲）だけで学習した4ステム",
     },
+    "htdemucs_ft": {
+        "label": "Demucs htdemucs_ft", "engine": "demucs", "source": "htdemucs_ft",
+        "stems": ["vocals", "drums", "bass", "other"], "size_mb": 320,
+        "note": "安定した定番。4モデルの合議で遅め",
+    },
+    "htdemucs_6s": {
+        "label": "Demucs htdemucs_6s", "engine": "demucs", "source": "htdemucs_6s",
+        "stems": ["vocals", "drums", "bass", "guitar", "piano", "other"], "size_mb": 55,
+        "note": "実験的。ピアノの精度は低め",
+    },
 }
 # Defaults when a client only says how many stems it wants.
-DEFAULT_FOR_COUNT = {4: "htdemucs_ft", 6: "htdemucs_6s"}
+DEFAULT_FOR_COUNT = {4: "bs_roformer_4s", 6: "bs_roformer_sw"}
 
 # Per-model stem names -> canonical names.
 STEM_ALIASES = {"vocal": "vocals", "voice": "vocals", "drum": "drums", "accompaniment": "other"}

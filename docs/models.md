@@ -46,8 +46,10 @@
 - モデルごとのステム名と並び順の違いは `canonicalize()` で吸収する。返すステムは常に vocals → drums → bass → guitar → piano → other の順。
 - **既定のモデルは試聴の結果を見てから決める**（`DEFAULT_FOR_COUNT` を1行変えるだけ）。
 
-## 未決（ユーザーの試聴待ち）
-`/spike/models.html` で 1:00〜1:40 を聴き比べる。セルのクリックか 1〜4 キーで、同じ位置のままモデルを切り替えられる。
-1. 6ステムの既定を htdemucs_6s から BS-RoFormer SW に替えるか
-2. 4ステムの既定を htdemucs_ft のままにするか、ZFTurbo の4ステム版に替えるか（学習データが少ないので、other の質に注意して聴く）
-3. 選択肢として残すモデルと、外すモデル
+## 決定（ユーザーの試聴、2026-11-20）
+`/spike/models.html` で 1:00〜1:40 を聴き比べた結果、**4ステムも6ステムも BS-RoFormer のほうがきれい**という判断になった。
+- 6ステムの既定: `bs_roformer_sw`（`DEFAULT_FOR_COUNT[6]`）
+- 4ステムの既定: `bs_roformer_4s`（`DEFAULT_FOR_COUNT[4]`）
+- `MODELS` の並び: bs_roformer_sw → bs_roformer_4s → htdemucs_ft → htdemucs_6s
+  - 設定の `default_model` が null のときは先頭のモデルを使うので、SW になる
+- Demucs の2つは選択肢として残す（速い、VRAM が少ない、重みのライセンスがはっきりしている）
