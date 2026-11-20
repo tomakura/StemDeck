@@ -8,6 +8,7 @@ CANONICAL_ORDER, so callers never see per-model naming or ordering.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 import threading
@@ -95,14 +96,16 @@ def decode(path: Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
     from .paths import ffmpeg_exe
     ffmpeg = ffmpeg_exe()
     # No ffprobe in the bundled ffmpeg: read the channel layout from ffmpeg's banner.
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     probe = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(path)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           creationflags=flags)
     m = re.search(r"Audio:[^\n]*?,\s*\d+ Hz,\s*([^,\n]+)", probe.stderr)
     mono = bool(m) and m.group(1).strip() in ("mono", "1 channels")
     channel_args = ["-af", "pan=stereo|c0=c0|c1=c0"] if mono else ["-ac", "2"]
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-i", str(path), *channel_args,
            "-f", "f32le", "-acodec", "pcm_f32le", "-ar", str(sample_rate), "-"]
-    proc = subprocess.run(cmd, capture_output=True)
+    proc = subprocess.run(cmd, capture_output=True, creationflags=flags)
     if proc.returncode != 0:
         raise ValueError(f"could not decode audio: {proc.stderr.decode(errors='replace').strip()[:300]}")
     audio = np.frombuffer(proc.stdout, dtype=np.float32).reshape(-1, 2).T.copy()

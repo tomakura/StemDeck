@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> None:
             api = FileDialogApi()
             api._window = webview.create_window("StemDeck", url, js_api=api,
                                                 width=1400, height=860, min_size=(960, 600))
-            webview.start()
+            webview.start(icon=str(ROOT / "assets" / "stemdeck.ico"))
     except KeyboardInterrupt:
         pass
     finally:

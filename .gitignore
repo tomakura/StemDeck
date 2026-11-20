@@ -7,3 +7,5 @@ frontend/dist/
 .pytest_cache/
 frontend/spike/out/
 frontend/spike/models/
+/build/
+/dist/
