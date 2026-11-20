@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import analysis, separation
+from . import analysis, export, separation
 from .events import EventBus
 from .project import ProjectNotFound, ProjectStore
 from .worker import Job, Worker
@@ -20,6 +20,10 @@ Separator = Callable[..., dict]  # same signature as separation.separate
 class CreateFromPath(BaseModel):
     path: str
     stems: int = Field(4, description="4 or 6")
+
+
+class ExportRequest(BaseModel):
+    path: str
 
 
 def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
@@ -183,6 +187,33 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
         if p["status"] != "ready":
             raise HTTPException(409, "stems are not ready")
         return {"job": submit_analysis(pid).id}
+
+    @r.post("/projects/{pid}/export")
+    def export_mix(pid: str, body: ExportRequest):
+        """Render the current mix to a WAV file. Path comes from the native save dialog."""
+        try:
+            p = store.get(pid)
+        except ProjectNotFound as e:
+            raise not_found(e)
+        if p["status"] != "ready":
+            raise HTTPException(409, "stems are not ready")
+        try:
+            target = export.validate_target(body.path)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+
+        def run(job: Job):
+            stems, sr = store.load_stems(pid)
+            job.progress(0.02)
+            audio = export.mixdown(stems, sr, store.get(pid),
+                                   on_progress=lambda f: job.progress(0.02 + 0.93 * f),
+                                   cancelled=job.cancel.is_set)
+            if audio is None:
+                return None
+            peak_db = export.write_wav(target, audio, sr)
+            return {"path": str(target), "peak_db": round(peak_db, 2), "seconds": audio.shape[1] / sr}
+
+        return {"job": worker.submit("export", run).id}
 
     @r.get("/separation/models")
     def models():
