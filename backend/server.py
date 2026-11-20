@@ -10,9 +10,13 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import analysis
+from .api_export import build_export_router
 from .api_projects import build_router
+from .api_settings import build_settings_router
 from .events import EventBus
 from .project import ProjectStore
+from .settings import SettingsStore
 from .worker import Job, Worker
 
 TOKEN_HEADER = "x-stemdeck-token"
@@ -28,9 +32,16 @@ def create_app(*, token: str, port: int, dist_dir: Path | None, data_dir: Path,
     app.state.bus = bus
     app.state.worker = worker
     app.state.store = store
+    settings = SettingsStore(data_dir)
+    app.state.settings = settings
+    if analyzer is None:
+        def analyzer(stems, sr):  # modulation sensitivity comes from the settings
+            return analysis.analyze(stems, sr, key_sensitivity=settings.get()["key_sensitivity"])
     overrides = {k: v for k, v in (("separator", separator), ("decoder", decoder),
                                    ("analyzer", analyzer)) if v is not None}
     app.include_router(build_router(store, worker, bus, **overrides))
+    app.include_router(build_settings_router(settings))
+    app.include_router(build_export_router(store, worker, settings))
 
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}", *extra_origins}

@@ -81,6 +81,21 @@ def test_write_wav_reports_peak_and_clips(tmp_path):
     assert not list(tmp_path.glob(".*partial*"))
 
 
+def test_prevent_clipping_only_turns_down_loud_mixes():
+    loud = np.stack([np.linspace(-1.4, 1.4, 1000, dtype=np.float32)] * 2)
+    out, gain = export.prevent_clipping(loud)
+    assert export.peak_db(out) == pytest.approx(-1.0, abs=0.01) and gain < 0
+    quiet = loud * 0.5
+    out, gain = export.prevent_clipping(quiet)
+    assert gain == 0.0 and out is quiet
+
+
+def test_write_wav_16_bit(tmp_path):
+    path = tmp_path / "m.wav"
+    export.write_wav(path, np.zeros((2, 100), np.float32), SR, bit_depth=16)
+    assert sf.info(path).subtype == "PCM_16"
+
+
 def test_validate_target(tmp_path):
     assert export.validate_target(str(tmp_path / "a.WAV")).name == "a.WAV"
     assert export.validate_target(str(tmp_path / "a.mp3")).suffix == ".wav"
@@ -108,5 +123,14 @@ def test_export_api_writes_the_current_mix(tmp_path):
         assert ev["result"]["path"] == str(target)
         info = sf.info(target)
         assert info.samplerate == 44100 and info.frames == round(int(1.5 * 44100) / 1.5)
+        assert info.subtype == "PCM_24" and ev["result"]["peak_db"] <= -0.99  # normalize is on by default
+
+        client.patch("/api/settings", json={"export_bit_depth": 16, "export_normalize": False}, headers=H)
+        job = client.post(f"/api/projects/{pid}/export", json={"path": str(target)}, headers=H).json()["job"]
+        while True:
+            ev = ws.receive_json()
+            if ev.get("type") == "job" and ev["id"] == job and ev["state"] in ("done", "error"):
+                break
+        assert sf.info(target).subtype == "PCM_16" and ev["result"]["gain_db"] == 0.0
         assert client.post(f"/api/projects/{pid}/export", json={"path": "rel.wav"}, headers=H).status_code == 422
     app.state.worker.stop()

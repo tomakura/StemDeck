@@ -56,14 +56,31 @@ def mixdown(stems: dict[str, np.ndarray], sr: int, project: dict, *,
     return out
 
 
-def write_wav(path: Path, audio: np.ndarray, sr: int) -> float:
-    """Write 24-bit WAV (clipping at full scale) and return the pre-clip peak in dBFS."""
+NORMALIZE_CEILING_DB = -1.0
+
+
+def peak_db(audio: np.ndarray) -> float:
     peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+    return 20 * np.log10(peak) if peak > 0 else -120.0
+
+
+def prevent_clipping(audio: np.ndarray, ceiling_db: float = NORMALIZE_CEILING_DB) -> tuple[np.ndarray, float]:
+    """Scale the whole mix down so its peak sits at ceiling_db if it is louder.
+    Returns (audio, gain_db applied, <= 0). Quieter mixes are left untouched."""
+    over = peak_db(audio) - ceiling_db
+    if over <= 0:
+        return audio, 0.0
+    return audio * np.float32(10 ** (-over / 20)), -over
+
+
+def write_wav(path: Path, audio: np.ndarray, sr: int, bit_depth: int = 24) -> float:
+    """Write PCM WAV (clipping at full scale) and return the pre-clip peak in dBFS."""
+    subtype = {16: "PCM_16", 24: "PCM_24"}[bit_depth]
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.stem}.partial.wav")
-    sf.write(tmp, np.clip(audio, -1.0, 1.0).T, sr, subtype="PCM_24")
+    sf.write(tmp, np.clip(audio, -1.0, 1.0).T, sr, subtype=subtype)
     tmp.replace(path)
-    return 20 * np.log10(peak) if peak > 0 else -120.0
+    return peak_db(audio)
 
 
 def validate_target(path_str: str) -> Path:
