@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Model compare</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { font: 14px/1.6 system-ui, sans-serif; margin: 24px; max-width: 1100px; background: #16181d; color: #e6e6e6; }
+      table { border-collapse: collapse; margin: 12px 0 20px; }
+      th, td { border: 1px solid #333; padding: 4px 10px; text-align: right; }
+      th:first-child, td:first-child { text-align: left; }
+      .grid { display: grid; gap: 6px; }
+      .grid button { padding: 8px 6px; background: #23262d; color: inherit; border: 1px solid #3a3f48; border-radius: 6px; cursor: pointer; }
+      .grid button.on { background: #2f6fde; border-color: #2f6fde; }
+      .grid .hdr { font-weight: 600; text-align: center; padding: 6px; }
+      .grid .rowhdr { text-align: left; padding: 6px; }
+      #pos { width: 100%; margin: 12px 0; }
+      .muted { color: #9aa0a6; }
+    </style>
+  </head>
+  <body>
+    <h1>分離モデル聴き比べ</h1>
+    <p class="muted" id="info"></p>
+    <table id="metrics"></table>
+    <p>
+      セルをクリックすると、その「モデル × ステム」に今の位置のまま切り替わる。<br />
+      キー操作: <b>Space</b> 再生/停止、<b>1〜9</b> モデル切替（同じステムのまま）、<b>↑↓</b> ステム切替、<b>←→</b> 5秒戻る/進む
+    </p>
+    <div><button id="play">再生 / 停止</button> <span id="now" class="muted"></span></div>
+    <input id="pos" type="range" min="0" max="40" step="0.01" value="0" />
+    <div id="grid" class="grid"></div>
+    <script type="module" src="./models.ts"></script>
+  </body>
+</html>

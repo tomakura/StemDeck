@@ -12,6 +12,8 @@ from fastapi.staticfiles import StaticFiles
 
 from . import analysis
 from .api_export import build_export_router
+from .api_hq import build_hq_router
+from .hq import HQService
 from .api_projects import build_router
 from .api_settings import build_settings_router
 from .events import EventBus
@@ -42,6 +44,9 @@ def create_app(*, token: str, port: int, dist_dir: Path | None, data_dir: Path,
     app.include_router(build_router(store, worker, bus, **overrides))
     app.include_router(build_settings_router(settings))
     app.include_router(build_export_router(store, worker, settings))
+    hq = HQService(store, bus)
+    app.state.hq = hq
+    app.include_router(build_hq_router(hq))
 
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}", *extra_origins}

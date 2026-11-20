@@ -30,10 +30,12 @@ class Job:
 
 
 class Worker:
+    # Shared by all workers: job events go out on one bus, so ids must be unique.
+    _ids = itertools.count(1)
+
     def __init__(self, bus: EventBus, name: str = "stemdeck-worker") -> None:
         self.bus = bus
         self._q: queue.Queue[Job | None] = queue.Queue()
-        self._ids = itertools.count(1)
         self._jobs: dict[int, Job] = {}
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
         self._thread.start()

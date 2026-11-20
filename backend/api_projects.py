@@ -19,7 +19,8 @@ Separator = Callable[..., dict]  # same signature as separation.separate
 
 class CreateFromPath(BaseModel):
     path: str
-    stems: int = Field(4, description="4 or 6")
+    model: str | None = Field(None, description="model id from /api/separation/models")
+    stems: int = Field(4, description="4 or 6: picks the default model when model is omitted")
 
 
 def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
@@ -31,9 +32,11 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
     def not_found(e: Exception):
         return HTTPException(404, f"not found: {e}")
 
-    def check_stems(n: int) -> None:
-        if n not in separation.MODELS:
-            raise HTTPException(422, f"stems must be one of {sorted(separation.MODELS)}")
+    def pick_model(model: str | None, stems: int) -> str:
+        try:
+            return separation.resolve_model(model if model else stems)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
 
     def submit_analysis(pid: str, stems: dict | None = None, sr: int | None = None):
         """Queue tempo/beat/key analysis. Uses in-memory stems right after
@@ -62,15 +65,16 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
         return {"status": p.get("analysis_status"), "error": p.get("analysis_error"),
                 "auto": auto, "overrides": overrides, "effective": analysis.effective(auto, overrides)}
 
-    def start(source: Path, stem_count: int) -> dict:
-        project = store.create(source, stem_count, separation.MODELS[stem_count])
+    def start(source: Path, model_id: str) -> dict:
+        stem_count = len(separation.MODELS[model_id]["stems"])
+        project = store.create(source, stem_count, model_id)
         pid = project["id"]
         bus.publish({"type": "project", "id": pid, "status": "separating"})
 
         def run(job: Job):
             try:
                 audio = decoder(store.dir(pid) / project["source"])
-                stems = separator(audio, stem_count,
+                stems = separator(audio, model_id,
                                   on_progress=lambda p: job.progress(p, project=pid),
                                   cancelled=job.cancel.is_set)
                 store.save_stems(pid, stems, separation.SAMPLE_RATE)
@@ -92,16 +96,16 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
     @r.post("/projects")
     def create_from_path(body: CreateFromPath):
         """Path comes from the native file dialog (pywebview)."""
-        check_stems(body.stems)
+        model_id = pick_model(body.model, body.stems)
         path = Path(body.path)
         if not path.is_file():
             raise HTTPException(422, "file not found")
-        return start(path, body.stems)
+        return start(path, model_id)
 
     @r.post("/projects/upload")
-    async def create_from_upload(request: Request, filename: str, stems: int = 4):
+    async def create_from_upload(request: Request, filename: str, stems: int = 4, model: str | None = None):
         """Raw request body = the audio file (browser dev mode, no native dialog)."""
-        check_stems(stems)
+        model_id = pick_model(model, stems)
         suffix = Path(filename).suffix.lower()[:8] or ".bin"
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / f"{Path(filename).stem[:80] or 'upload'}{suffix}"
@@ -110,7 +114,7 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
                     f.write(chunk)
             if path.stat().st_size == 0:
                 raise HTTPException(422, "empty upload")
-            return start(path, stems)
+            return start(path, model_id)
 
     @r.get("/projects")
     def list_projects():
@@ -186,6 +190,7 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
 
     @r.get("/separation/models")
     def models():
-        return {str(k): v for k, v in separation.MODELS.items()}
+        """{model id: {label, stems, size_mb, note}}. Pass the id as `model` when creating a project."""
+        return separation.public_models()
 
     return r

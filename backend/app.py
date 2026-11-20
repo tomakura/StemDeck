@@ -92,6 +92,7 @@ def main(argv: list[str] | None = None) -> None:
         pass
     finally:
         server.should_exit = True
+        app.state.hq.stop()
         app.state.worker.stop()
         thread.join(timeout=5)
 

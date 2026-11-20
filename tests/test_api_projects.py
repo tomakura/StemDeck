@@ -16,8 +16,8 @@ BASE = f"http://127.0.0.1:{PORT}"
 H = {"x-stemdeck-token": TOKEN}
 
 
-def fake_separator(audio, stem_count, *, on_progress, cancelled):
-    names = ["drums", "bass", "other", "vocals"] + (["guitar", "piano"] if stem_count == 6 else [])
+def fake_separator(audio, model_id, *, on_progress, cancelled):
+    names = separation.MODELS[model_id]["stems"]
     for i in range(4):
         if cancelled():
             raise separation.Cancelled()
@@ -68,7 +68,7 @@ def test_upload_separates_and_serves_stems(tmp_path):
         assert progress == [0.25, 0.5, 0.75, 1.0]
 
         p = client.get(f"/api/projects/{pid}", headers=H).json()
-        assert p["stems"] == ["drums", "bass", "other", "vocals"]
+        assert p["stems"] == ["vocals", "drums", "bass", "other"]
         assert p["sample_rate"] == 44100 and p["length"] == int(1.5 * 44100)  # resampled 48k -> 44.1k
 
         stem = client.get(f"/api/projects/{pid}/stems/vocals", headers=H)
@@ -116,10 +116,10 @@ def test_undecodable_file_marks_project_error(tmp_path):
 def test_cancel_marks_project_cancelled(tmp_path):
     started, release = threading.Event(), threading.Event()
 
-    def slow_separator(audio, stem_count, *, on_progress, cancelled):
+    def slow_separator(audio, model_id, *, on_progress, cancelled):
         started.set()
         release.wait(5)
-        return fake_separator(audio, stem_count, on_progress=on_progress, cancelled=cancelled)
+        return fake_separator(audio, model_id, on_progress=on_progress, cancelled=cancelled)
 
     app, client = make_client(tmp_path, slow_separator)
     with client, client.websocket_connect(f"/ws?token={TOKEN}", headers={"origin": BASE}) as ws:
@@ -153,7 +153,7 @@ def test_analysis_runs_after_separation_with_real_analyzer(tmp_path):
 
     stems, _, _ = song(A_MINOR * 2 + C_MINOR * 2, bpm=120, pickup=1)
 
-    def song_separator(audio, stem_count, *, on_progress, cancelled):
+    def song_separator(audio, model_id, *, on_progress, cancelled):
         on_progress(1.0)
         return stems
 
@@ -190,4 +190,27 @@ def test_analysis_runs_after_separation_with_real_analyzer(tmp_path):
         # clearing an override falls back to the automatic value
         v = client.patch(f"/api/projects/{pid}/analysis/overrides", headers=H, json={"global_key": None, "bpm": None}).json()
         assert v["overrides"] == {} and v["effective"]["global_key"]["key"] == auto["global_key"]["key"]
+    app.state.worker.stop()
+
+def test_models_endpoint_and_create_by_model_id(tmp_path):
+    src = tmp_path / "in.wav"
+    src.write_bytes(wav_bytes(channels=2, sr=44100))
+    app, client = make_client(tmp_path)
+    with client, client.websocket_connect(f"/ws?token={TOKEN}", headers={"origin": BASE}) as ws:
+        models = client.get("/api/separation/models", headers=H).json()
+        assert {"htdemucs_ft", "htdemucs_6s", "bs_roformer_sw"} <= set(models)
+        for m in models.values():
+            assert set(m) == {"label", "stems", "size_mb", "note"}
+        assert models["bs_roformer_sw"]["stems"] == ["vocals", "drums", "bass", "guitar", "piano", "other"]
+
+        r = client.post("/api/projects", json={"path": str(src), "model": "bs_roformer_sw"}, headers=H)
+        assert r.status_code == 200, r.text
+        pid = r.json()["project"]["id"]
+        assert r.json()["project"]["model"] == "bs_roformer_sw" and r.json()["project"]["stem_count"] == 6
+        assert wait_for_project(ws, pid)[0]["status"] == "ready"
+        assert client.get(f"/api/projects/{pid}", headers=H).json()["stems"] == models["bs_roformer_sw"]["stems"]
+
+        r = client.post("/api/projects/upload?filename=a.wav&model=htdemucs_6s", content=wav_bytes(), headers=H)
+        assert r.json()["project"]["model"] == "htdemucs_6s"
+        assert client.post("/api/projects", json={"path": str(src), "model": "nope"}, headers=H).status_code == 422
     app.state.worker.stop()

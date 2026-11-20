@@ -16,6 +16,7 @@ dependencies = [
     "torchaudio==2.7.1",
     "demucs==4.0.1",
     "librosa>=1.0.1",
+    "bs-roformer-infer==0.1.5",
 ]
 
 [dependency-groups]
