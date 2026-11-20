@@ -23,6 +23,11 @@ class CreateFromPath(BaseModel):
     stems: int = Field(4, description="4 or 6: picks the default model when model is omitted")
 
 
+class Reseparate(BaseModel):
+    model: str | None = Field(None, description="model id from /api/separation/models")
+    stems: int = Field(4, description="4 or 6: picks the default model when model is omitted")
+
+
 def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
                  separator: Separator = separation.separate,
                  decoder: Callable[[Path], Any] = separation.decode,
@@ -115,6 +120,45 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
             if path.stat().st_size == 0:
                 raise HTTPException(422, "empty upload")
             return start(path, model_id)
+
+    @r.post("/projects/{pid}/separate")
+    def reseparate(pid: str, body: Reseparate):
+        """Separate the project's source again with another model / stem count.
+        The current stems stay playable until the new ones are swapped in."""
+        try:
+            p = store.get(pid)
+        except ProjectNotFound as e:
+            raise not_found(e)
+        if p["status"] != "ready":
+            raise HTTPException(409, "stems are not ready")
+        if p.get("reseparating"):
+            raise HTTPException(409, "already re-separating")
+        model_id = pick_model(body.model, body.stems)
+
+        def run(job: Job):
+            try:
+                audio = decoder(store.dir(pid) / p["source"])
+                stems = separator(audio, model_id,
+                                  on_progress=lambda f: job.progress(f, project=pid),
+                                  cancelled=job.cancel.is_set)
+                store.replace_stems(pid, stems, separation.SAMPLE_RATE, model_id)
+                bus.publish({"type": "project", "id": pid, "status": "ready", "reseparated": True})
+                submit_analysis(pid, stems, separation.SAMPLE_RATE)
+                return {"project": pid}
+            except separation.Cancelled:
+                store.set_reseparating(pid, None)
+                bus.publish({"type": "project", "id": pid, "status": "ready", "reseparated": False})
+                return None
+            except Exception as e:
+                store.set_reseparating(pid, None)
+                bus.publish({"type": "project", "id": pid, "status": "ready", "reseparated": False, "error": str(e)})
+                raise
+
+        # mark first: a fast job may finish (and clear the mark) before submit returns
+        store.set_reseparating(pid, {"model": model_id})
+        job = worker.submit("separate", run)
+        store.set_reseparating(pid, {"model": model_id, "job": job.id}, only_if_set=True)
+        return {"project": store.get(pid), "job": job.id}
 
     @r.get("/projects")
     def list_projects():

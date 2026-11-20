@@ -56,6 +56,68 @@ def wait_for_project(ws, pid):
             return ev, events
 
 
+def test_reseparate_swaps_stems_and_keeps_user_settings(tmp_path):
+    app, client = make_client(tmp_path)
+    with client, client.websocket_connect(f"/ws?token={TOKEN}", headers={"origin": BASE}) as ws:
+        pid = client.post("/api/projects/upload?filename=s.wav&stems=4", content=wav_bytes(), headers=H).json()["project"]["id"]
+        assert wait_for_project(ws, pid)[0]["status"] == "ready"
+        n = client.get(f"/api/projects/{pid}", headers=H).json()["length"]
+        client.patch(f"/api/projects/{pid}", json={
+            "key": 3, "tempo": 1.2, "loop": {"enabled": True, "start": 100, "end": n // 2},
+            "mixer": {"stems": {"vocals": {"gain_db": -4.0, "mute": True}}, "master_db": -2.0}}, headers=H)
+        client.patch(f"/api/projects/{pid}/analysis/overrides", json={"downbeat_offset": 2}, headers=H)
+        before = client.get(f"/api/projects/{pid}", headers=H).json()
+
+        r = client.post(f"/api/projects/{pid}/separate", json={"model": "htdemucs_6s"}, headers=H)
+        assert r.status_code == 200, r.text
+        events = []
+        while True:
+            ev = ws.receive_json()
+            events.append(ev)
+            if ev.get("type") == "project" and ev["id"] == pid and "reseparated" in ev:
+                break
+        assert ev["reseparated"] is True
+        p = client.get(f"/api/projects/{pid}", headers=H).json()
+        assert p["model"] == "htdemucs_6s" and p["stem_count"] == 6 and len(p["stems"]) == 6
+        assert p["key"] == 3 and p["tempo"] == 1.2 and p["loop"] == before["loop"]
+        assert p["mixer"]["stems"]["vocals"] == {**before["mixer"]["stems"]["vocals"]}
+        assert p["mixer"]["stems"]["piano"]["gain_db"] == 0.0 and p["mixer"]["master_db"] == -2.0
+        assert p["source_version"] == before["source_version"] + 1 and not p.get("reseparating")
+        assert client.get(f"/api/projects/{pid}/stems/piano", headers=H).status_code == 200
+        assert len(client.get(f"/api/projects/{pid}/peaks", headers=H).json()["stems"]) == 6
+        assert client.get(f"/api/projects/{pid}/analysis", headers=H).json()["overrides"] == {"downbeat_offset": 2}
+        d = app.state.store.dir(pid)
+        assert not (d / "stems.new").exists() and not (d / "stems.old").exists()
+
+        assert client.post(f"/api/projects/{pid}/separate", json={"model": "nope"}, headers=H).status_code == 422
+    app.state.worker.stop()
+
+
+def test_failed_reseparation_keeps_old_stems(tmp_path):
+    calls = {"n": 0}
+
+    def flaky(audio, model, *, on_progress, cancelled):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise RuntimeError("GPU fell over")
+        return fake_separator(audio, model, on_progress=on_progress, cancelled=cancelled)
+
+    app, client = make_client(tmp_path, separator=flaky)
+    with client, client.websocket_connect(f"/ws?token={TOKEN}", headers={"origin": BASE}) as ws:
+        pid = client.post("/api/projects/upload?filename=s.wav&stems=4", content=wav_bytes(), headers=H).json()["project"]["id"]
+        assert wait_for_project(ws, pid)[0]["status"] == "ready"
+        client.post(f"/api/projects/{pid}/separate", json={"stems": 6}, headers=H)
+        while True:
+            ev = ws.receive_json()
+            if ev.get("type") == "project" and "reseparated" in ev:
+                break
+        assert ev["reseparated"] is False and "GPU" in ev["error"]
+        p = client.get(f"/api/projects/{pid}", headers=H).json()
+        assert len(p["stems"]) == 4 and p["status"] == "ready" and not p.get("reseparating")
+        assert client.get(f"/api/projects/{pid}/stems/vocals", headers=H).status_code == 200
+    app.state.worker.stop()
+
+
 def test_upload_separates_and_serves_stems(tmp_path):
     app, client = make_client(tmp_path)
     with client, client.websocket_connect(f"/ws?token={TOKEN}", headers={"origin": BASE}) as ws:

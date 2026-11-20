@@ -167,6 +167,51 @@ class ProjectStore:
             p["loop"] = {"enabled": False, "start": 0, "end": length}
             return self._save(p)
 
+    def replace_stems(self, pid: str, stems: dict[str, np.ndarray], sample_rate: int, model: str) -> dict:
+        """Re-separation result: swap in new stems while keeping the user's work.
+
+        Key, tempo, loop and analysis corrections stay; mixer settings carry
+        over for stems with the same name (new stems get defaults). The new
+        files are written next to the old ones and swapped in at the end, so a
+        failure midway leaves the project as it was. source_version is bumped
+        so HQ caches of the old stems are not reused."""
+        d = self.dir(pid)
+        new_dir, old_dir = d / "stems.new", d / "stems.old"
+        shutil.rmtree(new_dir, ignore_errors=True)
+        new_dir.mkdir()
+        peaks, length = {}, None
+        for name, audio in stems.items():
+            sf.write(new_dir / f"{name}.flac", np.clip(audio, -1, 1).T, sample_rate, subtype="PCM_24")
+            peaks[name] = compute_peaks(audio)
+            length = audio.shape[1]
+        with self._lock:
+            p = self.get(pid)
+            shutil.rmtree(old_dir, ignore_errors=True)
+            os.replace(d / "stems", old_dir)
+            os.replace(new_dir, d / "stems")
+            _write_json_atomic(d / "peaks.json", {"samples_per_peak": SAMPLES_PER_PEAK,
+                                                  "sample_rate": sample_rate, "stems": peaks})
+            mixer = default_mixer(list(stems))
+            for name, settings in p["mixer"]["stems"].items():
+                if name in mixer["stems"]:
+                    mixer["stems"][name].update(settings)
+            mixer["master_db"] = p["mixer"].get("master_db", 0.0)
+            p.update(stems=list(stems), sample_rate=sample_rate, length=length, mixer=mixer,
+                     model=model, stem_count=len(stems), status="ready", error=None,
+                     source_version=int(p.get("source_version", 1)) + 1, reseparating=None)
+            p["loop"]["end"] = min(p["loop"].get("end", length), length)
+            saved = self._save(p)
+        shutil.rmtree(old_dir, ignore_errors=True)
+        return saved
+
+    def set_reseparating(self, pid: str, value: dict | None, *, only_if_set: bool = False) -> dict:
+        with self._lock:
+            p = self.get(pid)
+            if only_if_set and not p.get("reseparating"):
+                return p
+            p["reseparating"] = value
+            return self._save(p)
+
     def load_stems(self, pid: str) -> tuple[dict[str, np.ndarray], int]:
         p = self.get(pid)
         stems, sr = {}, p["sample_rate"]
