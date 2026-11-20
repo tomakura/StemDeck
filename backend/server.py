@@ -10,9 +10,10 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import analysis
+from . import analysis, model_store
 from .api_export import build_export_router
 from .api_hq import build_hq_router
+from .api_models import build_models_router
 from .hq import HQService
 from .api_projects import build_router
 from .api_settings import build_settings_router
@@ -41,12 +42,18 @@ def create_app(*, token: str, port: int, dist_dir: Path | None, data_dir: Path,
             return analysis.analyze(stems, sr, key_sensitivity=settings.get()["key_sensitivity"])
     overrides = {k: v for k, v in (("separator", separator), ("decoder", decoder),
                                    ("analyzer", analyzer)) if v is not None}
-    app.include_router(build_router(store, worker, bus, **overrides))
+    # Real separation downloads missing weights first (with progress); a test
+    # double for the separator needs no weights.
+    ensure_model = model_store.ensure if separator is None else None
+    app.include_router(build_router(store, worker, bus, ensure_model=ensure_model, **overrides))
     app.include_router(build_settings_router(settings))
     app.include_router(build_export_router(store, worker, settings))
     hq = HQService(store, bus)
     app.state.hq = hq
     app.include_router(build_hq_router(hq))
+    models_router, downloads = build_models_router(bus)
+    app.state.downloads = downloads
+    app.include_router(models_router)
 
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}", *extra_origins}

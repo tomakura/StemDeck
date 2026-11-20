@@ -16,7 +16,7 @@ from pathlib import Path
 
 import uvicorn
 
-from .paths import configure_model_caches, data_dir
+from .paths import configure_model_dir, data_dir
 from .server import create_app
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> None:
     token = args.token or secrets.token_urlsafe(24)
     extra = (VITE_ORIGIN,) if args.dev else ()
     data = data_dir()
-    configure_model_caches(data)
+    configure_model_dir(data)
     app = create_app(token=token, port=port, dist_dir=None if args.dev else DIST,
                      data_dir=data, extra_origins=extra)
 

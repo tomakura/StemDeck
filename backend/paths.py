@@ -1,10 +1,12 @@
 """Where StemDeck keeps its data, and the external tools it needs.
 
-Data (projects, settings, model weights) lives in $STEMDECK_DATA_DIR if set
-(the installed launcher points it at %LOCALAPPDATA%\\StemDeck\\data), else in
-<repo>/data for development. Model caches of torch hub (Demucs) and
-bs-roformer-infer are redirected under <data>/models so the model manager can
-see and delete them.
+Data (projects, settings, directly downloaded model weights) lives in
+$STEMDECK_DATA_DIR if set (the installed launcher points it at
+%LOCALAPPDATA%\\StemDeck\\data), else in <repo>/data for development.
+
+Demucs (torch hub) and bs-roformer-infer weights stay in those libraries'
+standard caches under ~/.cache, so a development checkout and the installed
+app share one copy; model_store knows where they are to show and delete them.
 """
 from __future__ import annotations
 
@@ -21,13 +23,10 @@ def data_dir() -> Path:
     return Path(env) if env else ROOT / "data"
 
 
-def configure_model_caches(data: Path) -> None:
-    """Point third-party model caches under <data>/models. Call before torch is imported."""
-    models = data / "models"
-    os.environ.setdefault("TORCH_HOME", str(models / "torch"))
-    os.environ.setdefault("BS_ROFORMER_MODELS_PATH", str(models / "bs-roformer"))
+def configure_model_dir(data: Path) -> None:
+    """Directly downloaded weights (e.g. the ZFTurbo 4-stem model) go to <data>/models."""
     from . import separation
-    separation.MODELS_DIR = models
+    separation.MODELS_DIR = data / "models"
 
 
 def torch_checkpoints_dir() -> Path:

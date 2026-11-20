@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from . import analysis, separation
+from . import analysis, model_store, separation
 from .events import EventBus
 from .project import ProjectNotFound, ProjectStore
 from .worker import Job, Worker
@@ -31,8 +31,21 @@ class Reseparate(BaseModel):
 def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
                  separator: Separator = separation.separate,
                  decoder: Callable[[Path], Any] = separation.decode,
-                 analyzer: Callable[..., dict] = analysis.analyze) -> APIRouter:
+                 analyzer: Callable[..., dict] = analysis.analyze,
+                 ensure_model: Callable[..., None] | None = None) -> APIRouter:
     r = APIRouter(prefix="/api")
+
+    def separate_with_download(job: Job, pid: str, audio, model_id: str) -> dict:
+        """Fetch missing weights (progress reported with phase="download"), then separate."""
+        if ensure_model is not None:
+            try:
+                ensure_model(model_id, on_progress=lambda f: job.progress(f, project=pid, phase="download"),
+                             cancelled=job.cancel.is_set)
+            except model_store.DownloadCancelled:
+                raise separation.Cancelled()
+        return separator(audio, model_id,
+                         on_progress=lambda p: job.progress(p, project=pid, phase="separate"),
+                         cancelled=job.cancel.is_set)
 
     def not_found(e: Exception):
         return HTTPException(404, f"not found: {e}")
@@ -79,9 +92,7 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
         def run(job: Job):
             try:
                 audio = decoder(store.dir(pid) / project["source"])
-                stems = separator(audio, model_id,
-                                  on_progress=lambda p: job.progress(p, project=pid),
-                                  cancelled=job.cancel.is_set)
+                stems = separate_with_download(job, pid, audio, model_id)
                 store.save_stems(pid, stems, separation.SAMPLE_RATE)
                 bus.publish({"type": "project", "id": pid, "status": "ready"})
                 submit_analysis(pid, stems, separation.SAMPLE_RATE)
@@ -138,9 +149,7 @@ def build_router(store: ProjectStore, worker: Worker, bus: EventBus,
         def run(job: Job):
             try:
                 audio = decoder(store.dir(pid) / p["source"])
-                stems = separator(audio, model_id,
-                                  on_progress=lambda f: job.progress(f, project=pid),
-                                  cancelled=job.cancel.is_set)
+                stems = separate_with_download(job, pid, audio, model_id)
                 store.replace_stems(pid, stems, separation.SAMPLE_RATE, model_id)
                 bus.publish({"type": "project", "id": pid, "status": "ready", "reseparated": True})
                 submit_analysis(pid, stems, separation.SAMPLE_RATE)
