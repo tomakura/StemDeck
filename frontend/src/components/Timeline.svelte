@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import {
-    app, grid, hqStatus, loopSeconds, moveSegmentBoundary, seek, setLoopPoint, setLoopRange, setPref, setSegmentKey, setStem,
+    app, grid, hqStatus, loopSeconds, modelLabel, moveSegmentBoundary, seek, setLoopPoint, setLoopRange, setPref, setSegmentKey, setStem,
   } from '../lib/store.svelte'
   import { HQ_CHUNK_SECONDS } from '../audio/engine'
   import { ALL_KEYS, Grid, keyLabel, parseKey, transpose, type Key } from '../lib/music'
@@ -355,7 +355,7 @@
 <div class="tl" style:--rows={stems.length}>
   <div class="heads">
     <div class="h-ruler" style:height="{RULER_H}px">
-      <span class="faint">{p ? `${p.stem_count}ステム` : ''}</span>
+      <span class="faint model" title={p ? modelLabel(p.model) : ''}>{p ? `${modelLabel(p.model)} · ${p.stem_count}ステム` : ''}</span>
       <span class="sp"></span>
       <button class="small" onclick={() => setPref('rulerBars', !app.rulerBars)} title="ルーラーの単位を切り替え">
         {app.rulerBars ? '小節' : '時間'}
@@ -408,6 +408,7 @@
   .heads { background: var(--bg-2); border-right: 1px solid var(--line); overflow: hidden; }
   .h-ruler, .h-key { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--line); font-size: 11px; }
   .sp { flex: 1; }
+  .model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .track { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid #222328; }
   .row1, .row2 { display: flex; align-items: center; gap: 5px; }
   .chip { width: 4px; height: 16px; border-radius: 2px; }

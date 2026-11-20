@@ -34,6 +34,7 @@ export type Project = {
   tempo: number
   loop: { enabled: boolean; start: number; end: number }
   analysis_status: string
+  reseparating?: { model: string; job?: number } | null
 }
 export type ProjectSummary = Pick<Project, 'id' | 'name' | 'status' | 'stem_count' | 'length' | 'sample_rate'> & {
   updated: number
@@ -85,6 +86,8 @@ export const api = {
     call<{ project: Project; job: number }>(
       'POST', `/api/projects/upload?filename=${encodeURIComponent(file.name)}&model=${encodeURIComponent(m.id)}`,
       undefined, file),
+  reseparate: (id: string, m: ModelInfo) =>
+    call<{ project: Project; job: number }>('POST', `/api/projects/${id}/separate`, { model: m.id }),
   models: async () =>
     normalizeModels(await call<Record<string, Omit<ModelInfo, 'id'>>>('GET', '/api/separation/models')),
   getSettings: () => call<{ settings: Settings; defaults: Settings }>('GET', '/api/settings'),
@@ -110,7 +113,7 @@ export const api = {
 
 export type ServerEvent =
   | { type: 'job'; id: number; kind: string; state: 'queued' | 'running' | 'done' | 'error' | 'cancelled'; progress?: number; project?: string; error?: string; result?: unknown }
-  | { type: 'project'; id: string; status: string; error?: string }
+  | { type: 'project'; id: string; status: string; error?: string; reseparated?: boolean }
   | { type: 'analysis'; id: string; status: string; error?: string }
   | { type: 'hq'; project: string; version: number; stem: string; index: number; src_start: number; src_end: number;
       out_start: number; out_len: number; url: string; progress: number }

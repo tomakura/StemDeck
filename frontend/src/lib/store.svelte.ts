@@ -26,7 +26,7 @@ export const app = $state({
   job: null as { id: number; kind: string; progress: number; label: string } | null,
   error: null as string | null,
   notice: null as string | null,
-  dialog: null as null | 'import' | 'settings' | 'shortcuts',
+  dialog: null as null | 'import' | 'reseparate' | 'settings' | 'shortcuts',
   settings: null as Settings | null,
   models: [] as ModelInfo[],
   pendingImport: null as { path?: string; file?: File; name: string } | null,
@@ -103,7 +103,7 @@ export async function refreshRecent() {
   try { app.recent = await api.listProjects() } catch (e: any) { app.error = e.message }
 }
 
-export async function openProject(id: string) {
+export async function openProject(id: string, resume?: { position: number; playing: boolean }) {
   app.loading = true
   app.error = null
   try {
@@ -132,6 +132,11 @@ export async function openProject(id: string) {
     eng.setLoop(l.enabled, l.start, l.end)
     refreshHQ()
     localStorageSet('lastProject', id)
+    if (resume) {
+      eng.seek(resume.position)
+      app.position = resume.position
+      if (resume.playing) { await eng.play(); app.playing = eng.playing }
+    }
   } catch (e: any) {
     app.error = e.message
   } finally {
@@ -169,6 +174,22 @@ export async function startImport(modelId: string) {
 
 let awaiting: string | null = null
 
+/** Analysis > Change model: separate the open project again (old stems keep playing meanwhile). */
+export async function reseparate(modelId: string) {
+  const p = app.project
+  const model = app.models.find((m) => m.id === modelId)
+  app.dialog = null
+  if (!p || !model) return
+  try {
+    const r = await api.reseparate(p.id, model)
+    app.job = { id: r.job, kind: 'reseparate', progress: 0, label: `分け直し中: ${model.label}（${model.stems.length}ステム）` }
+  } catch (e: any) {
+    app.error = e.message
+  }
+}
+
+export const modelLabel = (id: string | undefined) => app.models.find((m) => m.id === id)?.label ?? id ?? ''
+
 export function cancelJob() {
   if (app.job) api.cancelJob(app.job.id).catch(() => {})
 }
@@ -185,6 +206,15 @@ function onEvent(e: ServerEvent) {
       const r = e.result as { path?: string; peak_db?: number } | undefined
       app.notice = `書き出しました: ${r?.path ?? ''}` + (r?.peak_db !== undefined && r.peak_db > 0 ? `（ピーク ${r.peak_db.toFixed(1)} dBFS：音割れしています。マスターを下げてください）` : '')
     }
+  } else if (e.type === 'project' && e.reseparated !== undefined) {
+    if (app.job?.kind === 'reseparate') app.job = null
+    if (e.reseparated && e.id === app.project?.id) {
+      openProject(e.id, { position: app.position, playing: app.playing })
+      app.notice = '新しいステムに差し替えました'
+    } else if (!e.reseparated && e.error) {
+      app.error = `分け直しに失敗しました（今のステムはそのまま）: ${e.error}`
+    }
+    refreshRecent()
   } else if (e.type === 'project' && e.id === awaiting) {
     if (e.status === 'ready') {
       awaiting = null

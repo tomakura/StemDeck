@@ -42,6 +42,9 @@
       { label: '拍にスナップ', run: () => setPref('snap', !app.snap), check: app.snap },
     ] },
     { id: 'analysis', label: '解析', items: () => [
+      { label: '分離モデル・ステム数を変更…', run: () => (app.dialog = 'reseparate'),
+        disabled: !has() || !!app.project?.reseparating || app.job?.kind === 'reseparate' },
+      'sep',
       { label: '再生位置を1拍目にする', run: setDownbeatHere, disabled: !analysed() },
       { label: 'BPM を倍に補正', run: doubleBpm, disabled: !analysed() },
       { label: 'BPM を半分に補正', run: halveBpm, disabled: !analysed() },
