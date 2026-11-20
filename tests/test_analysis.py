@@ -89,6 +89,27 @@ def test_bpm_within_one_and_beats_on_time(bpm):
     assert conf > 0.5
 
 
+def test_grid_survives_break_and_offbeat_section():
+    """Real-song regression: the raw tracker drifted ~half a beat off the pulse
+    through a section, which skewed a line fit over beat indices (86.65 BPM
+    instead of 87.0, confidence 0). The grid fit must stay on the true pulse."""
+    bpm = 87.0
+    drums, beats, _ = drum_track(bpm, 140, seed=1)
+    x = drums[0].copy()
+    period = 60 / bpm
+    a, b = int(beats[50] * SR) - 2000, int(beats[58] * SR) - 2000
+    x[a:b] = 0  # 8-beat break with no drums
+    rng = np.random.default_rng(5)
+    for t in beats[70:100] + period / 2:  # loud off-beat hats
+        k, h = int(t * SR), int(0.04 * SR)
+        x[k:k + h] += 0.5 * rng.standard_normal(h) * np.exp(-np.arange(h) / (0.008 * SR))
+    est, detected, conf = A.track_beats(A._to_mono(np.stack([x, x]), SR))
+    assert abs(est - bpm) < 0.1, est
+    err = np.abs(detected[:, None] - beats[None, :]).min(axis=1)
+    assert np.percentile(err, 95) < 0.01, np.percentile(err, 95)
+    assert conf > 0.5
+
+
 @pytest.mark.parametrize("pickup", [0, 1, 3])
 def test_downbeat_found(pickup):
     stems, beats, downbeats = song(A_MINOR * 4, bpm=110, pickup=pickup)

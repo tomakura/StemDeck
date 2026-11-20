@@ -62,16 +62,60 @@ def track_beats(drums: np.ndarray) -> tuple[float, np.ndarray, float]:
     import librosa
     onset = librosa.onset.onset_strength(y=drums, sr=ANALYSIS_SR, hop_length=HOP)
     _, frames = librosa.beat.beat_track(onset_envelope=onset, sr=ANALYSIS_SR, hop_length=HOP)
-    times = refine_beats(drums, librosa.frames_to_time(frames, sr=ANALYSIS_SR, hop_length=HOP))
-    if len(times) < 4:
-        return 0.0, times, 0.0
-    # Constant tempo: least-squares line through (beat index, time).
-    idx = np.arange(len(times))
-    period, _ = np.polyfit(idx, times, 1)
-    bpm = 60.0 / period
-    resid = times - np.polyval([period, _], idx)
-    confidence = float(np.clip(1.0 - np.std(resid) / (0.25 * period), 0.0, 1.0))
-    return float(bpm), times, confidence
+    tracked = librosa.frames_to_time(frames, sr=ANALYSIS_SR, hop_length=HOP)
+    if len(tracked) < 4:
+        return 0.0, refine_beats(drums, tracked), 0.0
+    # librosa's tracker can drop beats or drift up to half a beat off the
+    # pulse for a while (seen on real songs), so indexing its beats 0..n and
+    # fitting a line skews the tempo. Use it only for a first guess, then lock
+    # a constant-tempo grid onto the onset envelope.
+    period, phase = _fit_grid(onset, float(np.median(np.diff(tracked))))
+    first, last = tracked[0], tracked[-1]
+    k0 = int(np.ceil((first - phase) / period - 0.5))
+    k1 = int(np.floor((last - phase) / period + 0.5))
+    grid = phase + period * np.arange(k0, k1 + 1)
+    grid = grid[(grid >= 0) & (grid < len(drums) / ANALYSIS_SR)]
+    # The onset envelope lags the audio by about a frame; measure that lag on
+    # beats that snap to a clear transient and shift the whole grid by it, so
+    # beats without a nearby transient (breaks) still land on time.
+    snapped = refine_beats(drums, grid, search=0.05)
+    moved = snapped != grid
+    if moved.any():
+        grid = grid + float(np.median((snapped - grid)[moved]))
+    times = refine_beats(drums, grid, search=0.03)
+    # confidence: share of the tracker's beats that sit on the grid (±10% beat)
+    dist = np.abs((tracked - phase + period / 2) % period - period / 2)
+    confidence = float(np.mean(dist < 0.1 * period))
+    return float(60.0 / period), times, confidence
+
+
+def _fit_grid(onset: np.ndarray, period0: float) -> tuple[float, float]:
+    """Find (period, phase) seconds of the pulse train that best lines up with
+    the onset envelope, searching ±3% around period0."""
+    fps = ANALYSIS_SR / HOP
+    env = onset / (onset.max() + 1e-9)
+    n = len(env)
+
+    def score(period: float) -> tuple[float, float]:
+        # sum envelope at grid points for every phase (in frames), vectorised
+        p = period * fps
+        phases = np.arange(0.0, p, 0.5)
+        ks = np.arange(int(n / p) + 1)
+        pos = np.rint(phases[:, None] + ks[None, :] * p).astype(int)
+        valid = pos < n
+        vals = np.where(valid, env[np.minimum(pos, n - 1)], 0.0).sum(axis=1) / ks.size
+        i = int(np.argmax(vals))
+        return float(vals[i]), phases[i] / fps
+
+    best = (-1.0, period0, 0.0)
+    for step in (0.002, 0.0002):  # coarse then fine relative period search
+        centre = best[1] if best[0] >= 0 else period0
+        span = 0.03 if step == 0.002 else 0.003
+        for period in centre * (1 + np.arange(-span, span + step / 2, step)):
+            s, ph = score(period)
+            if s > best[0]:
+                best = (s, period, ph)
+    return best[1], best[2]
 
 
 def refine_beats(y: np.ndarray, times: np.ndarray, search: float = 0.05) -> np.ndarray:
