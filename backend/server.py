@@ -1,0 +1,86 @@
+"""FastAPI app: local-only API guarded by a per-launch token, Host and Origin checks."""
+from __future__ import annotations
+
+import asyncio
+import secrets
+import time
+from pathlib import Path
+
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .events import EventBus
+from .worker import Job, Worker
+
+TOKEN_HEADER = "x-stemdeck-token"
+
+
+def create_app(*, token: str, port: int, dist_dir: Path | None,
+               extra_origins: tuple[str, ...] = ()) -> FastAPI:
+    app = FastAPI(title="StemDeck", docs_url=None, redoc_url=None, openapi_url=None)
+    bus = EventBus()
+    worker = Worker(bus)
+    app.state.bus = bus
+    app.state.worker = worker
+
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}", *extra_origins}
+
+    def token_ok(value: str | None) -> bool:
+        return value is not None and secrets.compare_digest(value, token)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # DNS-rebinding guard: only our own host names.
+        if request.headers.get("host") not in allowed_hosts:
+            return JSONResponse({"detail": "bad host"}, status_code=403)
+        if request.url.path.startswith("/api/"):
+            supplied = request.headers.get(TOKEN_HEADER) or request.query_params.get("token")
+            if not token_ok(supplied):
+                return JSONResponse({"detail": "unauthorized"}, status_code=401)
+        return await call_next(request)
+
+    @app.get("/api/ping")
+    def ping():
+        return {"ok": True, "time": time.time()}
+
+    @app.post("/api/debug/demo-job")
+    def demo_job(seconds: float = 2.0):
+        """Fake job used to exercise the worker + WebSocket progress path."""
+        def run(job: Job):
+            steps = 20
+            for i in range(steps):
+                if job.cancel.is_set():
+                    return None
+                time.sleep(seconds / steps)
+                job.progress((i + 1) / steps)
+            return {"slept": seconds}
+        return {"id": worker.submit("demo", run).id}
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_job(job_id: int):
+        return {"ok": worker.cancel(job_id)}
+
+    @app.websocket("/ws")
+    async def ws(websocket: WebSocket):
+        origin = websocket.headers.get("origin")
+        if origin not in allowed_origins or not token_ok(websocket.query_params.get("token")):
+            await websocket.close(code=4403)
+            return
+        await websocket.accept()
+        sub = bus.subscribe()
+        _, q = sub
+        try:
+            while True:
+                event = await q.get()
+                await websocket.send_json(event)
+        except (WebSocketDisconnect, asyncio.CancelledError):
+            pass
+        finally:
+            bus.unsubscribe(sub)
+
+    if dist_dir is not None and dist_dir.is_dir():
+        app.mount("/", StaticFiles(directory=dist_dir, html=True), name="static")
+
+    return app
