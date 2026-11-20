@@ -142,6 +142,29 @@ def test_modulation_splits_into_two_segments():
     assert all(0 < s["confidence"] <= 1 for s in segs)
 
 
+B_MAJOR = ["B", "E", "F#7", "B"]
+G_SHARP_MINOR = ["Abm", "C#m", "Eb7", "Abm"]  # G#m, C#m, D#7 in the helper's spelling
+
+
+def test_relative_minor_section_is_not_a_modulation():
+    """Real-song regression: a thin intro/outro in the relative minor (G#m in
+    a B major song) was reported as two modulations."""
+    stems, *_ = song(G_SHARP_MINOR * 2 + B_MAJOR * 4 + G_SHARP_MINOR * 2)
+    res = A.analyze(stems, SR)
+    segs = res["key_segments"]
+    assert len(segs) == 1, segs
+    assert segs[0]["key"] in ("B major", "Ab minor")
+
+
+@pytest.mark.parametrize("sensitivity,expected", [("off", 1), ("low", 1), ("normal", 2)])
+def test_key_sensitivity(sensitivity, expected):
+    # 8 bars A minor -> 8 bars C minor: "low" needs 16-bar sections, "off" never splits
+    stems, *_ = song(A_MINOR * 2 + C_MINOR * 2)
+    segs = A.analyze(stems, SR, key_sensitivity=sensitivity)["key_segments"]
+    assert len(segs) == expected, segs
+    assert segs[0]["start_bar"] == 0 and segs[-1]["end_bar"] >= 15
+
+
 def test_key_names_round_trip():
     for i in range(24):
         assert A.key_index(A.key_name(i)) == i

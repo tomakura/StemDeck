@@ -6,9 +6,10 @@
 - Downbeat: 4/4 assumed. Picks the beat phase (0..3) whose beats carry the most
   low-frequency drum energy plus harmonic change (chords tend to change on 1).
 - Key (with modulations): per-bar chroma of the non-drum stems -> correlation
-  with the 24 Krumhansl-Kessler profiles -> Viterbi with a large key-change
-  penalty, then segments shorter than ~4 bars are merged away so borrowed
-  chords don't flicker.
+  with the 24 Krumhansl-Kessler profiles -> folded to 12 key signatures
+  (relative major/minor share notes and flip on thin harmony) -> Viterbi with
+  a large change penalty, short segments merged away (both set by the
+  sensitivity), then major vs relative minor chosen once per segment.
 
 All times are seconds in the original (source) timeline.
 """
@@ -272,12 +273,51 @@ def _softmax_conf(corr_rows: np.ndarray, key: int) -> float:
     return float(p[:, key].mean())
 
 
-def analyze_keys(harmonic: np.ndarray, bars: np.ndarray) -> tuple[list[dict], dict | None]:
+# Modulation sensitivity -> (key-signature change penalty, minimum segment bars).
+# "off" reports one key for the whole song.
+KEY_SENSITIVITY = {"off": None, "low": (12.0, 16), "normal": (KEY_CHANGE_PENALTY, 8)}
+DEFAULT_KEY_SENSITIVITY = "normal"
+
+
+def signature_of(key: int) -> int:
+    """Key index (0..23) -> key signature (major tonic 0..11)."""
+    return key if key < 12 else (key - 12 + 3) % 12
+
+
+def signature_correlations(corr: np.ndarray) -> np.ndarray:
+    """(n, 24) -> (n, 12): best of the major key and its relative minor."""
+    return np.maximum(corr[:, :12], corr[:, 12 + (np.arange(12) + 9) % 12])
+
+
+def _mode_for(corr: np.ndarray, energy: np.ndarray, sig: int, s: int, e: int) -> int:
+    """Pick major (sig) or its relative minor for bars s..e, energy-weighted."""
+    w = energy[s:e] + 1e-6
+    minor = 12 + (sig + 9) % 12
+    return sig if float(w @ corr[s:e, sig]) >= float(w @ corr[s:e, minor]) else minor
+
+
+def analyze_keys(harmonic: np.ndarray, bars: np.ndarray,
+                 sensitivity: str = DEFAULT_KEY_SENSITIVITY) -> tuple[list[dict], dict | None]:
+    if sensitivity not in KEY_SENSITIVITY:
+        raise ValueError(f"key sensitivity must be one of {sorted(KEY_SENSITIVITY)}")
     if len(bars) == 0 or not np.any(harmonic):
         return [], None
     chroma, energy = bar_chroma(harmonic, bars)
     corr = key_correlations(chroma)
-    segs = merge_short(_segments(viterbi_keys(corr)), corr)
+    sig = signature_correlations(corr)
+    n = len(sig)
+    params = KEY_SENSITIVITY[sensitivity]
+    if params is None:
+        w = energy + 1e-6
+        sig_segs = [[0, n, int(np.argmax(w @ sig))]]
+    else:
+        penalty, min_bars = params
+        # Full 24-key path (keeps C minor apart from C major's signature),
+        # then relabel each key by its signature so relative major/minor
+        # flips (same notes, common in thin intros) merge into one segment.
+        path = np.array([signature_of(int(k)) for k in viterbi_keys(corr, penalty)])
+        sig_segs = merge_short(_segments(path), sig, min_bars)
+    segs = [[s, e, _mode_for(corr, energy, k, s, e)] for s, e, k in sig_segs]
     out = [{"start_bar": s, "end_bar": e, "key": key_name(k),
             "confidence": round(_softmax_conf(corr[s:e], k), 3)} for s, e, k in segs]
     # Main key: the one covering the most (energy-weighted) bars.
@@ -292,7 +332,7 @@ def analyze_keys(harmonic: np.ndarray, bars: np.ndarray) -> tuple[list[dict], di
 
 # ---------------------------------------------------------------- entry
 
-def analyze(stems: dict[str, np.ndarray], sr: int) -> dict:
+def analyze(stems: dict[str, np.ndarray], sr: int, *, key_sensitivity: str = DEFAULT_KEY_SENSITIVITY) -> dict:
     """stems: {name: (channels, n)} at sr. Uses 'drums' for rhythm and the rest for key."""
     if "drums" not in stems:
         raise ValueError("analysis needs a 'drums' stem")
@@ -303,7 +343,7 @@ def analyze(stems: dict[str, np.ndarray], sr: int) -> dict:
     bpm, beats, beat_conf = track_beats(drums)
     offset, down_conf = estimate_downbeat(drums, harmonic, beats)
     bars = bar_starts(beats, offset)
-    segments, global_key = analyze_keys(harmonic, bars)
+    segments, global_key = analyze_keys(harmonic, bars, key_sensitivity)
     return {
         "version": 1,
         "bpm": round(bpm, 2),
