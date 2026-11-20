@@ -17,6 +17,7 @@ dependencies = [
     "demucs==4.0.1",
     "librosa>=1.0.1",
     "bs-roformer-infer==0.1.5",
+    "imageio-ffmpeg>=0.6",
 ]
 
 [dependency-groups]

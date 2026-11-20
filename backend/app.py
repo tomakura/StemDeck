@@ -16,6 +16,7 @@ from pathlib import Path
 
 import uvicorn
 
+from .paths import configure_model_caches, data_dir
 from .server import create_app
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,8 +64,10 @@ def main(argv: list[str] | None = None) -> None:
     port = args.port or free_port()
     token = args.token or secrets.token_urlsafe(24)
     extra = (VITE_ORIGIN,) if args.dev else ()
+    data = data_dir()
+    configure_model_caches(data)
     app = create_app(token=token, port=port, dist_dir=None if args.dev else DIST,
-                     data_dir=ROOT / "data", extra_origins=extra)
+                     data_dir=data, extra_origins=extra)
 
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, name="stemdeck-api", daemon=True)

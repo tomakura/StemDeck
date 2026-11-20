@@ -16,6 +16,24 @@ def test_decode_resamples_and_makes_stereo(tmp_path):
     assert 0.45 < np.abs(audio).max() < 0.55
 
 
+def test_decode_with_bundled_ffmpeg(tmp_path, monkeypatch):
+    """Installed copies may have no ffmpeg/ffprobe on PATH: the imageio-ffmpeg
+    binary must decode and still detect mono (no ffprobe to ask)."""
+    import imageio_ffmpeg
+    from backend import paths
+    monkeypatch.setattr(paths, "ffmpeg_exe", imageio_ffmpeg.get_ffmpeg_exe)
+    sr = 22050
+    t = np.arange(sr) / sr
+    mono = tmp_path / "mono.wav"
+    sf.write(mono, (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32), sr)
+    a = S.decode(mono)
+    assert a.shape == (2, 44100) and np.allclose(a[0], a[1]) and 0.45 < np.abs(a).max() < 0.55
+    stereo = tmp_path / "stereo.wav"
+    sf.write(stereo, np.stack([0.5 * np.sin(2 * np.pi * 440 * t), np.zeros_like(t)], 1).astype(np.float32), sr)
+    b = S.decode(stereo)
+    assert np.abs(b[1]).max() < 1e-3 and np.abs(b[0]).max() > 0.45
+
+
 def test_decode_rejects_garbage(tmp_path):
     path = tmp_path / "x.mp3"
     path.write_bytes(b"definitely not audio")

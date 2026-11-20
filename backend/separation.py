@@ -1,6 +1,6 @@
 """Stem separation: Demucs and BS-RoFormer behind one interface.
 
-Audio I/O is ffmpeg (decode) + soundfile (write, in project.py); torchaudio's
+Audio I/O is ffmpeg (decode, see paths.ffmpeg_exe) + soundfile (write, in project.py); torchaudio's
 I/O is avoided on purpose. Models are loaded lazily and kept in memory until
 unload_model(). Every model's output is returned with canonical stem names in
 CANONICAL_ORDER, so callers never see per-model naming or ordering.
@@ -8,6 +8,7 @@ CANONICAL_ORDER, so callers never see per-model naming or ordering.
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 import threading
 import urllib.request
@@ -91,12 +92,15 @@ def decode(path: Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
 
     Mono is duplicated to both channels (ffmpeg's default upmix is -3 dB);
     more than two channels are downmixed by ffmpeg."""
-    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0",
-                            "-show_entries", "stream=channels", "-of", "csv=p=0", str(path)],
-                           capture_output=True, text=True)
-    mono = probe.stdout.strip() == "1"
+    from .paths import ffmpeg_exe
+    ffmpeg = ffmpeg_exe()
+    # No ffprobe in the bundled ffmpeg: read the channel layout from ffmpeg's banner.
+    probe = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-i", str(path)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+    m = re.search(r"Audio:[^\n]*?,\s*\d+ Hz,\s*([^,\n]+)", probe.stderr)
+    mono = bool(m) and m.group(1).strip() in ("mono", "1 channels")
     channel_args = ["-af", "pan=stereo|c0=c0|c1=c0"] if mono else ["-ac", "2"]
-    cmd = ["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), *channel_args,
+    cmd = [ffmpeg, "-v", "error", "-nostdin", "-i", str(path), *channel_args,
            "-f", "f32le", "-acodec", "pcm_f32le", "-ar", str(sample_rate), "-"]
     proc = subprocess.run(cmd, capture_output=True)
     if proc.returncode != 0:
