@@ -139,3 +139,8 @@ export function connectEvents(onEvent: (e: ServerEvent) => void): () => void {
 // Native dialogs exist only inside the pywebview window.
 type PyApi = { pick_audio_file(): Promise<string | null>; pick_save_path(name: string): Promise<string | null> }
 export const native = (): PyApi | null => (window as unknown as { pywebview?: { api?: PyApi } }).pywebview?.api ?? null
+
+// Shortcut labels: ⌘ / ⌥ on macOS, Ctrl / Alt elsewhere (handlers accept both).
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+export const MOD = isMac ? '⌘' : 'Ctrl+'
+export const ALT = isMac ? '⌥' : 'Alt+'

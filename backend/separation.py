@@ -19,6 +19,9 @@ from typing import Callable
 
 import numpy as np
 
+# Let ops MPS lacks fall back to the CPU instead of failing (read when torch loads).
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
 SAMPLE_RATE = 44100
 CANONICAL_ORDER = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 MODELS_DIR = Path(__file__).resolve().parent.parent / "data" / "models"
@@ -135,9 +138,22 @@ def unload_model(model_id: str) -> None:
         _models.pop(model_id, None)
     try:
         import torch
-        torch.cuda.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        elif torch.backends.mps.is_available():
+            torch.mps.empty_cache()
     except Exception:
         pass
+
+
+def default_device() -> str:
+    """CUDA (NVIDIA), then MPS (Apple Silicon GPU), else CPU."""
+    import torch
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
 
 
 def separate(audio: np.ndarray, model: str | int, *,
@@ -151,7 +167,7 @@ def separate(audio: np.ndarray, model: str | int, *,
     model_id = resolve_model(model)
     spec = MODELS[model_id]
     loaded = load_model(model_id)
-    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    device = device or default_device()
     run = {"demucs": _separate_demucs, "bs_roformer": _separate_roformer}[spec["engine"]]
     out = canonicalize(run(loaded, audio, device, on_progress, cancelled))
     if cancelled():

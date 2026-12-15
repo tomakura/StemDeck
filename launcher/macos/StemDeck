@@ -1,0 +1,19 @@
+#!/bin/bash
+# StemDeck.app launcher: runs the bundled Python with the app's backend.
+# exec keeps this process (the one macOS launched for the bundle) as the app.
+contents="$(cd "$(dirname "$0")/.." && pwd -P)"
+logs="$HOME/Library/Logs/StemDeck"
+mkdir -p "$logs"
+export STEMDECK_DATA_DIR="${STEMDECK_DATA_DIR:-$HOME/Library/Application Support/StemDeck/data}"
+export STEMDECK_APP_LOG="$logs/app.log"
+export PYTHONIOENCODING=utf-8 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+# Keep the signed bundle untouched: numba (librosa) caches compiled code outside it.
+export NUMBA_CACHE_DIR="${NUMBA_CACHE_DIR:-$HOME/Library/Caches/StemDeck/numba}"
+unset PYTHONHOME PYTHONPATH
+python="$contents/Resources/python/bin/python3"
+if [[ ! -x "$python" ]]; then
+  osascript -e 'display alert "StemDeck" message "Python 環境が見つかりません。StemDeck をダウンロードし直してください。" as critical' >/dev/null
+  exit 1
+fi
+cd "$contents/Resources/app" || exit 1
+exec "$python" -u -m backend.app "$@" >"$STEMDECK_APP_LOG" 2>&1
