@@ -41,16 +41,15 @@ def test_decode_rejects_garbage(tmp_path):
         S.decode(path)
 
 
-def _cuda():
+def _gpu():
     try:
-        import torch
-        return torch.cuda.is_available()
+        return S.default_device() != "cpu"
     except Exception:
         return False
 
 
 @pytest.mark.gpu
-@pytest.mark.skipif(not _cuda(), reason="needs CUDA (and downloads model weights on first run)")
+@pytest.mark.skipif(not _gpu(), reason="needs CUDA or MPS (and downloads model weights on first run)")
 @pytest.mark.parametrize("model_id", list(S.MODELS))
 def test_real_model_separates_synthetic_mix(model_id):
     names = S.MODELS[model_id]["stems"]
@@ -83,8 +82,8 @@ def test_real_model_separates_synthetic_mix(model_id):
 
 def test_cancel_raises_before_finishing():
     pytest.importorskip("torch")
-    if not _cuda():
-        pytest.skip("needs CUDA")
+    if not _gpu():
+        pytest.skip("needs CUDA or MPS")
     mix = np.zeros((2, 44100 * 30), np.float32)
     with pytest.raises(S.Cancelled):
         S.separate(mix, 6, cancelled=lambda: True)

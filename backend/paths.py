@@ -1,8 +1,9 @@
 """Where StemDeck keeps its data, and the external tools it needs.
 
 Data (projects, settings, directly downloaded model weights) lives in
-$STEMDECK_DATA_DIR if set (the installed launcher points it at
-%LOCALAPPDATA%\\StemDeck\\data), else in <repo>/data for development.
+$STEMDECK_DATA_DIR if set (the Windows launcher points it at
+%LOCALAPPDATA%\\StemDeck\\data, the macOS app at ~/Library/Application
+Support/StemDeck/data), else in <repo>/data for development.
 
 Demucs (torch hub) and bs-roformer-infer weights stay in those libraries'
 standard caches under ~/.cache, so a development checkout and the installed

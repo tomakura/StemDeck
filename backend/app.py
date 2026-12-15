@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import secrets
 import socket
 import sys
@@ -90,7 +91,8 @@ def main(argv: list[str] | None = None) -> None:
             api = FileDialogApi()
             api._window = webview.create_window("StemDeck", url, js_api=api,
                                                 width=1400, height=860, min_size=(960, 600))
-            webview.start(icon=str(ROOT / "assets" / "stemdeck.ico"))
+            icon = "stemdeck.icns" if sys.platform == "darwin" else "stemdeck.ico"
+            webview.start(icon=str(ROOT / "assets" / icon))
     except KeyboardInterrupt:
         pass
     finally:
@@ -100,5 +102,28 @@ def main(argv: list[str] | None = None) -> None:
         thread.join(timeout=5)
 
 
+def _alert_and_exit(error: BaseException) -> None:
+    """The macOS app has no console: report a crash in a dialog (the trace is in the log)."""
+    import subprocess
+    import traceback
+    traceback.print_exception(error)
+    log = os.environ.get("STEMDECK_APP_LOG", "")
+    message = f"StemDeck がエラーで終了しました。\n{error}\nログ: {log}"
+    subprocess.run(["osascript", "-e", "on run argv", "-e",
+                    'display alert "StemDeck" message (item 1 of argv) as critical', "-e", "end run",
+                    message], check=False)
+    sys.exit(1)
+
+
 if __name__ == "__main__":
-    main()
+    if sys.platform == "darwin" and os.environ.get("STEMDECK_APP_LOG"):
+        try:
+            main()
+        except SystemExit as e:
+            if e.code not in (0, None):
+                _alert_and_exit(e)
+            raise
+        except Exception as e:  # noqa: BLE001 - last resort for the bundled app
+            _alert_and_exit(e)
+    else:
+        main()

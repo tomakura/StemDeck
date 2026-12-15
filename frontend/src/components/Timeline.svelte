@@ -315,7 +315,8 @@
   function wheel(e: WheelEvent) {
     if (!viewSpan) return
     e.preventDefault()
-    if (e.ctrlKey) {
+    // Ctrl+wheel (and trackpad pinch, which arrives as ctrlKey) or ⌘+wheel on macOS.
+    if (e.ctrlKey || e.metaKey) {
       const { x } = local(e)
       const anchor = xToT(x)
       const span = Math.max(2, Math.min(app.duration, viewSpan * Math.exp(e.deltaY * 0.0015)))

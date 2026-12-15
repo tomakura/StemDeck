@@ -4,6 +4,7 @@
     app, chooseAudio, clearLoop, doubleBpm, exportMix, halveBpm, openProject, reanalyze, refreshRecent,
     resetAnalysisOverrides, resetBpm, setDownbeatHere, setKey, setPref, setTempo, toggleLoop,
   } from '../lib/store.svelte'
+  import { MOD } from '../lib/api'
 
   let { pickFile }: { pickFile: () => Promise<File | null> } = $props()
 
@@ -15,7 +16,7 @@
 
   const menus: Menu[] = [
     { id: 'file', label: 'ファイル', items: () => [
-      { label: '音声ファイルを開いて分離…', key: 'Ctrl+O', run: () => chooseAudio(pickFile) },
+      { label: '音声ファイルを開いて分離…', key: `${MOD}O`, run: () => chooseAudio(pickFile) },
       'sep',
       ...(app.recent.length
         ? app.recent.slice(0, 10).map((r) => ({
@@ -24,7 +25,7 @@
           }))
         : [{ label: '最近のプロジェクトはありません', disabled: true }]),
       'sep',
-      { label: 'ミックスを WAV で書き出し…', key: 'Ctrl+E', run: exportMix, disabled: !has() },
+      { label: 'ミックスを WAV で書き出し…', key: `${MOD}E`, run: exportMix, disabled: !has() },
     ] },
     { id: 'edit', label: '編集', items: () => [
       { label: 'ループの ON/OFF', key: 'L', run: toggleLoop, disabled: !has() },
@@ -33,7 +34,7 @@
       { label: 'キーを元に戻す', run: () => setKey(0), disabled: !has() },
       { label: 'テンポを元に戻す', run: () => setTempo(1), disabled: !has() },
       'sep',
-      { label: '設定…', key: 'Ctrl+,', run: () => (app.dialog = 'settings') },
+      { label: '設定…', key: `${MOD},`, run: () => (app.dialog = 'settings') },
     ] },
     { id: 'view', label: '表示', items: () => [
       { label: 'ルーラーを小節で表示', run: () => setPref('rulerBars', true), check: app.rulerBars },

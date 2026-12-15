@@ -1,6 +1,7 @@
 <script lang="ts">
   // Modal dialogs (import options, shortcuts), the background-job bar, errors.
   import { app, cancelJob, defaultModelId, reseparate, startImport } from '../lib/store.svelte'
+  import { ALT, MOD } from '../lib/api'
   import Icon from './Icon.svelte'
   import SettingsDialog from './SettingsDialog.svelte'
 
@@ -74,11 +75,11 @@
           <tr><td>A / B</td><td>今の位置をループの開始 / 終了に</td></tr>
           <tr><td>↑ / ↓</td><td>キーを半音上げる / 下げる</td></tr>
           <tr><td>← / →</td><td>1拍戻る / 進む（Shift で1小節）</td></tr>
-          <tr><td>Ctrl+O</td><td>音声ファイルを開く</td></tr>
-          <tr><td>Ctrl+E</td><td>ミックスを書き出し</td></tr>
-          <tr><td>Ctrl+,</td><td>設定</td></tr>
-          <tr><td>Ctrl+ホイール</td><td>タイムラインの拡大 / 縮小</td></tr>
-          <tr><td>Alt+クリック</td><td>スナップせずにシーク</td></tr>
+          <tr><td>{MOD}O</td><td>音声ファイルを開く</td></tr>
+          <tr><td>{MOD}E</td><td>ミックスを書き出し</td></tr>
+          <tr><td>{MOD},</td><td>設定</td></tr>
+          <tr><td>{MOD}ホイール</td><td>タイムラインの拡大 / 縮小</td></tr>
+          <tr><td>{ALT}クリック</td><td>スナップせずにシーク</td></tr>
           <tr><td>波形をドラッグ</td><td>ループ区間を指定</td></tr>
           <tr><td>キーレーンを右クリック</td><td>その区間の調を修正</td></tr>
         </tbody>
