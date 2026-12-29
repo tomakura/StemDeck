@@ -1,6 +1,6 @@
 # macOS 版のビルドとインストール
 
-`dist/StemDeck-0.1.0-macOS-arm64.dmg` を開き、`StemDeck.app` を「アプリケーション」フォルダーへドラッグする。
+`dist/StemDeck-<version>-macOS-arm64.dmg` を開き、`StemDeck.app` を「アプリケーション」フォルダーへドラッグする。
 Python 3.12・音声処理ライブラリ・ffmpeg をアプリに同梱しているため、インストール時のダウンロードはない。
 モデルの重みは同梱せず、設定画面または最初の分離時にダウンロードする。
 
