@@ -6,7 +6,7 @@ Each model maps to a list of files (url, destination, optional sha256):
   <sig>-<sha256 prefix>.th as demucs/torch expect, so demucs.get_model finds them.
 - bs-roformer-infer registry models: its cache dir (BS_ROFORMER_MODELS_PATH or
   ~/.cache/bs-roformer-infer)/<slug>/; the config ships with the package.
-- Direct URLs (ZFTurbo): <data>/models/<model id>/.
+- Direct URLs (ZFTurbo, Stem Fission): <data>/models/<model id>/.
 """
 from __future__ import annotations
 
@@ -64,11 +64,19 @@ def _direct_files(model_id: str, spec: dict) -> list[WeightFile]:
     return [WeightFile(src["ckpt"], d / Path(src["ckpt"]).name), WeightFile(src["config"], d / Path(src["config"]).name)]
 
 
+def _stem_fission_files(model_id: str, spec: dict) -> list[WeightFile]:
+    d = separation.MODELS_DIR / model_id
+    return [WeightFile(f["url"], d / Path(f["url"]).name, sha256=f["sha256"], size=f["size"])
+            for f in spec["source"].values()]
+
+
 def files_for(model_id: str) -> list[WeightFile]:
     model_id = separation.resolve_model(model_id)
     spec = separation.MODELS[model_id]
     if spec["engine"] == "demucs":
         return _demucs_files(spec)
+    if spec["engine"] == "stem_fission":
+        return _stem_fission_files(model_id, spec)
     if "registry" in spec["source"]:
         return _registry_files(spec)
     return _direct_files(model_id, spec)

@@ -12,6 +12,7 @@
 | Demucs htdemucs_6s | 6 | 5.0 s | ×65.9 | 0.61 GiB | 55 MB | OK | −21.2 dB |
 | **BS-RoFormer SW** | 6 | 28.1 s | ×11.7 | 3.51 GiB | 667 MB | OK | **−31.3 dB** |
 | BS-RoFormer MUSDB18HQ (ZFTurbo) | 4 | 24.5 s | ×13.4 | 3.01 GiB | 503 MB | OK | −27.6 dB |
+| **Stem Fission Small**（2026-12-29 計測） | 4 | 29.1 s | ×11.3 | 2.91 GiB | 1692 MB | OK | −27.3 dB |
 
 - 分離時間はモデルを読み込んだあとの値。初回のロードは1〜2秒（重みのダウンロードは別）。
 - 残差は「各ステムを足すと原曲にどれだけ戻るか」を表すだけで、分離の質そのものではない。それでも RoFormer の2つは 8〜11 dB 原曲に近い。
@@ -34,22 +35,28 @@
   - 4ステム。公表 SDR は MUSDB test の平均 9.65、Multisong の平均 9.38（other は 5.96）
   - 学習データは MUSDB18HQ の100曲だけ。保存先は `data/models/bs_roformer_4s/`
   - sha256 は計測時の値 `3e9daecd…68fb` を控えた。公式には検証値の公表がない。
+- **Stem Fission**（Meta、2026-12 公開。[論文](https://arxiv.org/abs/2612.27694)）
+  - 4ステム。コードも重みも MIT。論文の平均 cSDR は 14.97 dB だが、Small の精度は公表されていない。
+  - 公式パッケージは torch 2.11 以上が必要で、2.7.1 に固定している Demucs と両立しない。Small に要る部分だけを `backend/stem_fission.py` に取り込んだ。出力は公式の実装と一致する（差は −158 dB）。
+  - 品質は公式の `medium`（重なり2）に固定した。`highest`（重なり4）は時間が2倍かかり、Large との近さは変わらなかった。
+  - **Large は入れなかった。** RTX 4070 Ti では一番軽い設定でも5分30秒の曲に324秒かかり、試聴でも差が分かりにくかった。
+  - 保存先は `data/models/stem_fission_small/`。sha256 で検証する。
 - **Mel-RoFormer**: 公開されている複数ステム（4/6ステム）の重みは見つからなかった。
   - ZFTurbo の Mel-RoFormer は実験的な学習の一覧があるだけで、ステム構成がはっきりしない。bs-roformer-infer にもアーキテクチャが入っていない。今回は対象外にした。
 - 参考: Demucs htdemucs_6s は速い（×66）が、ピアノの精度が低いと公式に書かれている。
 
 ## API への反映
-- `separation.MODELS` に `bs_roformer_sw` と `bs_roformer_4s` を足した。
+- 選べるモデルは `separation.MODELS` に定義する。
 - `GET /api/separation/models` は `{モデルID: {label, stems, size_mb, note}}` を返す。
 - 取り込み時は `model` にモデル ID を渡す。
-  - 従来の `stems: 4|6` も使える。その場合は `DEFAULT_FOR_COUNT` で決まるモデルになる（今は htdemucs_ft と htdemucs_6s）。
+  - 従来の `stems: 4|6` も使える。その場合は `DEFAULT_FOR_COUNT` で決まるモデルになる。
 - モデルごとのステム名と並び順の違いは `canonicalize()` で吸収する。返すステムは常に vocals → drums → bass → guitar → piano → other の順。
-- **既定のモデルは試聴の結果を見てから決める**（`DEFAULT_FOR_COUNT` を1行変えるだけ）。
 
-## 決定（ユーザーの試聴、2026-11-20）
-`/spike/models.html` で 1:00〜1:40 を聴き比べた結果、**4ステムも6ステムも BS-RoFormer のほうがきれい**という判断になった。
+## 既定のモデル
+`/spike/models.html` での聴き比べをもとに決めた。Demucs と BS-RoFormer では、4ステムも6ステムも BS-RoFormer のほうがきれいだった（2026-11-20）。
 - 6ステムの既定: `bs_roformer_sw`（`DEFAULT_FOR_COUNT[6]`）
-- 4ステムの既定: `bs_roformer_4s`（`DEFAULT_FOR_COUNT[4]`）
-- `MODELS` の並び: bs_roformer_sw → bs_roformer_4s → htdemucs_ft → htdemucs_6s
+- 4ステムの既定: `stem_fission_small`（`DEFAULT_FOR_COUNT[4]`、2026-12-29 に `bs_roformer_4s` から変更）
+  - 1:00〜1:40 では違いが分かりにくかったが、`bs_roformer_4s` は 0:40 と 2:40 からの各5秒で vocals に約 −25 dBFS の音を出し、Stem Fission と SW はほぼ無音だった。速さと VRAM は同程度。
+- `MODELS` の並び: bs_roformer_sw → stem_fission_small → bs_roformer_4s → htdemucs_ft → htdemucs_6s
   - 設定の `default_model` が null のときは先頭のモデルを使うので、SW になる
 - Demucs の2つは選択肢として残す（速い、VRAM が少ない、重みのライセンスがはっきりしている）

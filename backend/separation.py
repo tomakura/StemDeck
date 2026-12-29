@@ -1,4 +1,4 @@
-"""Stem separation: Demucs and BS-RoFormer behind one interface.
+"""Stem separation: Demucs, BS-RoFormer and Stem Fission behind one interface.
 
 Audio I/O is ffmpeg (decode, see paths.ffmpeg_exe) + soundfile (write, in project.py); torchaudio's
 I/O is avoided on purpose. Models are loaded lazily and kept in memory until
@@ -28,13 +28,25 @@ MODELS_DIR = Path(__file__).resolve().parent.parent / "data" / "models"
 
 # id -> description. "engine" picks the loader; "source" says where weights come from.
 # Order matters: the first entry is the default when settings.default_model is null
-# (BS-RoFormer chosen over Demucs in the listening test, see docs/models.md).
+# (chosen by listening tests, see docs/models.md).
+_STEM_FISSION_URL = "https://huggingface.co/facebook/stem-fission/resolve/ae009a93ae9a4eeecc05568b55ce9f13056ca335/"
 MODELS: dict[str, dict] = {
     "bs_roformer_sw": {
         "label": "BS-RoFormer SW", "engine": "bs_roformer",
         "source": {"registry": "roformer-model-bs-roformer-sw-by-jarredou"},
         "stems": ["vocals", "drums", "bass", "guitar", "piano", "other"], "size_mb": 700,
         "note": "高品質な6ステム。重みのライセンスは不明（個人利用向け）",
+    },
+    "stem_fission_small": {
+        "label": "Stem Fission Small", "engine": "stem_fission",
+        "source": {
+            "encoder": {"url": _STEM_FISSION_URL + "stem-fission-v1-Small-encoder-da2aaa09.pt", "size": 1612655987,
+                        "sha256": "da2aaa09c546e89a4cb7329797e0dc8c7430befb42652e62fe184f6b71b3ceee"},
+            "separator": {"url": _STEM_FISSION_URL + "stem-fission-v1-Small-separator-967e9642.pt", "size": 161745483,
+                          "sha256": "967e9642af28005e741453542be00846cccb0dbd58bff67c0164514f60ebcef3"},
+        },
+        "stems": ["vocals", "drums", "bass", "other"], "size_mb": 1692,
+        "note": "高品質な4ステム。重みは MIT ライセンス",
     },
     "bs_roformer_4s": {
         "label": "BS-RoFormer MUSDB18HQ (ZFTurbo)", "engine": "bs_roformer",
@@ -57,7 +69,7 @@ MODELS: dict[str, dict] = {
     },
 }
 # Defaults when a client only says how many stems it wants.
-DEFAULT_FOR_COUNT = {4: "bs_roformer_4s", 6: "bs_roformer_sw"}
+DEFAULT_FOR_COUNT = {4: "stem_fission_small", 6: "bs_roformer_sw"}
 
 # Per-model stem names -> canonical names.
 STEM_ALIASES = {"vocal": "vocals", "voice": "vocals", "drum": "drums", "accompaniment": "other"}
@@ -128,7 +140,8 @@ def load_model(model_id: str):
     with _models_lock:
         if model_id not in _models:
             spec = MODELS[model_id]
-            loader = {"demucs": _load_demucs, "bs_roformer": _load_roformer}[spec["engine"]]
+            loader = {"demucs": _load_demucs, "bs_roformer": _load_roformer,
+                      "stem_fission": _load_stem_fission}[spec["engine"]]
             _models[model_id] = loader(model_id, spec)
         return _models[model_id]
 
@@ -168,7 +181,8 @@ def separate(audio: np.ndarray, model: str | int, *,
     spec = MODELS[model_id]
     loaded = load_model(model_id)
     device = device or default_device()
-    run = {"demucs": _separate_demucs, "bs_roformer": _separate_roformer}[spec["engine"]]
+    run = {"demucs": _separate_demucs, "bs_roformer": _separate_roformer,
+           "stem_fission": _separate_stem_fission}[spec["engine"]]
     out = canonicalize(run(loaded, audio, device, on_progress, cancelled))
     if cancelled():
         raise Cancelled()
@@ -240,7 +254,7 @@ def _separate_demucs(model, audio, device, on_progress, cancelled) -> dict[str, 
 
 # ---------------------------------------------------------------- BS-RoFormer
 
-def _download(url: str, dest: Path) -> Path:
+def _download(url: str, dest: Path, sha256: str | None = None) -> Path:
     if dest.is_file() and dest.stat().st_size > 0:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -248,6 +262,9 @@ def _download(url: str, dest: Path) -> Path:
     with urllib.request.urlopen(url, timeout=60) as r, tmp.open("wb") as f:
         while chunk := r.read(1 << 20):
             f.write(chunk)
+    if sha256 and sha256_of(tmp) != sha256:
+        tmp.unlink()
+        raise RuntimeError(f"checksum mismatch for {dest.name}")
     tmp.replace(dest)
     return dest
 
@@ -369,3 +386,57 @@ def _separate_roformer(loaded, audio, device, on_progress, cancelled) -> dict[st
     if padded:
         est = est[..., border:-border]
     return {name: est[j].astype(np.float32) for j, name in enumerate(instruments)}
+
+
+# ---------------------------------------------------------------- Stem Fission
+
+def _load_stem_fission(model_id: str, spec: dict):
+    from . import stem_fission as sf
+    paths = {part: _download(f["url"], MODELS_DIR / model_id / Path(f["url"]).name, f["sha256"])
+             for part, f in spec["source"].items()}
+    return {"encoder": sf.load(sf.AudioEncoder, sf.ENCODER, paths["encoder"]),
+            "separator": sf.load(sf.Separator, sf.SEPARATOR, paths["separator"]), "device": None}
+
+
+def _separate_stem_fission(loaded, audio, device, on_progress, cancelled) -> dict[str, np.ndarray]:
+    """Upstream's "medium" quality: 8 s chunks, each sample covered by two. Four
+    chunks per sample take twice as long for no measurable gain (docs/models.md)."""
+    import torch
+    import torch.nn.functional as F
+    from .stem_fission import CHUNK_LENGTH as C, STEMS
+
+    encoder, separator = loaded["encoder"], loaded["separator"]
+    if loaded["device"] != device:
+        dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
+        encoder.to(device, dtype)
+        separator.to(device, dtype)
+        loaded["device"] = device
+    step = C // 2
+    fade = C // 10
+    n = audio.shape[1]
+    border = C - step if n > 2 * (C - step) else 0
+    mix = F.pad(torch.from_numpy(audio), (border, border), mode="reflect")
+    total = mix.shape[1]
+    starts = range(0, border + n, step)  # a chunk starting past the song would hold only padding
+
+    result = torch.zeros(len(STEMS), 2, total)
+    counter = torch.zeros(total)
+    with torch.inference_mode():
+        for k, i in enumerate(starts):
+            if cancelled():
+                raise Cancelled()
+            part = mix[:, i:i + C].to(device)[None]
+            length = part.shape[-1]
+            features = encoder(part)  # sees only real audio, not the padding below
+            part = F.pad(part, (0, C - length), mode="reflect" if length > C // 2 else "constant")
+            x = separator(part, features)[0, ..., :length].cpu()
+            w = torch.ones(length)
+            if i > 0:
+                w[:fade] = torch.linspace(0, 1, fade)[:length]
+            if i + C < total:
+                w[-fade:] = torch.linspace(1, 0, fade)
+            result[..., i:i + length] += x * w
+            counter[i:i + length] += w
+            on_progress((k + 1) / len(starts))
+    est = (result / counter)[..., border:border + n].numpy()
+    return {name: est[j] for j, name in enumerate(STEMS)}

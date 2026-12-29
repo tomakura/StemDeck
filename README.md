@@ -4,7 +4,7 @@
 
 ## できること
 
-- ステム分離：BS-RoFormer（4 / 6ステム）または Demucs を選んで、GPU（NVIDIA の CUDA、または Mac の Apple GPU）で分離します。分けたあとからモデルやステム数を変えて分け直すこともできます。
+- ステム分離：BS-RoFormer（4 / 6ステム）、Stem Fission（4ステム）、Demucs から選んで、GPU（NVIDIA の CUDA、または Mac の Apple GPU）で分離します。分けたあとからモデルやステム数を変えて分け直すこともできます。
 - ミキサー：ステムごとにソロ・ミュートと音量を設定できます。マスター音量とピークメーターも付いています。
 - キーとテンポ：再生したまま半音単位でキーを、BPM でテンポを変えられます。ドラムなど、キーに追従させないステムも選べます。
 - 高音質再生：キーやテンポを変えると、バックグラウンドで Rubber Band による高音質版を作ります。できた区間から自動で高音質版に切り替わり、波形が明るくなります。
@@ -78,5 +78,6 @@ uv run python -m backend.app --dev
 - [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/)：MIT
 - [Demucs](https://github.com/facebookresearch/demucs)：MIT
 - [bs-roformer-infer](https://github.com/openmirlab/bs-roformer-infer)：MIT
+- [Stem Fission](https://github.com/facebookresearch/stem-fission)（推論コードの一部を `backend/stem_fission.py` に収録）：MIT
 
 分離モデルの重みはこのリポジトリに含まれていないので、それぞれの配布元からダウンロードします。重みのライセンスはモデルごとに異なります。特に BS-RoFormer SW の重みはライセンスがはっきりしないため、個人での利用にとどめてください。

@@ -1,6 +1,6 @@
 """Benchmark separation models on one song and write a listening excerpt.
 
-    uv run python scripts/model_bench.py "<song>" [--models htdemucs_ft,htdemucs_6s,bs_roformer_sw,bs_roformer_4s]
+    uv run python scripts/model_bench.py "<song>" [--models htdemucs_ft,htdemucs_6s,bs_roformer_sw,bs_roformer_4s,stem_fission_small]
                                          [--excerpt 60:100]
 
 Per model: wall time (model already loaded and warm), peak VRAM, length check,
@@ -46,7 +46,7 @@ def run(model_id: str, audio: np.ndarray) -> tuple[dict, float, float, float]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("song")
-    ap.add_argument("--models", default="htdemucs_ft,htdemucs_6s,bs_roformer_sw,bs_roformer_4s")
+    ap.add_argument("--models", default="htdemucs_ft,htdemucs_6s,bs_roformer_sw,bs_roformer_4s,stem_fission_small")
     ap.add_argument("--excerpt", default="60:100", help="start:end seconds")
     args = ap.parse_args()
 

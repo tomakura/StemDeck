@@ -80,6 +80,35 @@ def test_real_model_separates_synthetic_mix(model_id):
         assert max(energy, key=energy.get) in {"bass", "drums"}
 
 
+@pytest.mark.parametrize("seconds", [0.1, 3, 6, 8, 8.5, 21])
+def test_stem_fission_overlap_add_is_seamless(seconds):
+    """With a network that returns the input scaled per stem, chunking and
+    cross-fading must give back exactly that, for clips shorter than a chunk too."""
+    torch = pytest.importorskip("torch")
+    from backend import stem_fission as sf
+    gains = torch.tensor([0.4, 0.3, 0.2, 0.1])[:, None, None]
+    net = {"encoder": torch.nn.Identity(), "device": "cpu"}
+    net["separator"] = lambda part, features: (gains * part[0])[None]
+    mix = np.random.default_rng(0).standard_normal((2, int(seconds * S.SAMPLE_RATE))).astype(np.float32)
+    progress = []
+    out = S._separate_stem_fission(net, mix, "cpu", progress.append, lambda: False)
+    assert tuple(out) == sf.STEMS
+    for name, g in zip(sf.STEMS, gains.flatten().tolist()):
+        assert out[name].shape == mix.shape and out[name].dtype == np.float32
+        assert np.allclose(out[name], g * mix, atol=1e-5)
+    assert progress[-1] == 1.0 and progress == sorted(progress)
+
+
+def test_download_rejects_wrong_checksum(tmp_path):
+    src = tmp_path / "remote.pt"
+    src.write_bytes(b"weights")
+    dest = tmp_path / "models" / "w.pt"
+    with pytest.raises(RuntimeError, match="checksum"):
+        S._download(src.as_uri(), dest, "0" * 64)
+    assert not list(dest.parent.iterdir())
+    assert S._download(src.as_uri(), dest, S.sha256_of(src)).read_bytes() == b"weights"
+
+
 def test_cancel_raises_before_finishing():
     pytest.importorskip("torch")
     if not _gpu():
@@ -90,7 +119,7 @@ def test_cancel_raises_before_finishing():
 
 
 def test_resolve_model():
-    assert S.resolve_model(4) == "bs_roformer_4s" and S.resolve_model("6") == "bs_roformer_sw"
+    assert S.resolve_model(4) == "stem_fission_small" and S.resolve_model("6") == "bs_roformer_sw"
     assert next(iter(S.MODELS)) == "bs_roformer_sw"  # default when settings.default_model is null
     assert S.resolve_model("bs_roformer_sw") == "bs_roformer_sw"
     for bad in (5, "nope"):
@@ -109,7 +138,7 @@ def test_canonicalize_orders_and_renames():
 def test_registry_is_consistent():
     for mid, m in S.MODELS.items():
         assert m["stems"] == [s for s in S.CANONICAL_ORDER if s in m["stems"]], mid
-        assert m["engine"] in ("demucs", "bs_roformer")
+        assert m["engine"] in ("demucs", "bs_roformer", "stem_fission")
     for mid in S.DEFAULT_FOR_COUNT.values():
         assert mid in S.MODELS
     assert set(next(iter(S.public_models().values()))) == {"label", "stems", "size_mb", "note"}
